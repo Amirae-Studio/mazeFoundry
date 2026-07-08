@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Maze Foundry — marble-run maze studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2357B287'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23EDE1CB'/%3E%3Crect x='13' y='22' width='6' height='10' fill='%23EDE1CB'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;700;800;900&family=Schibsted+Grotesk:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Fragment+Mono:ital@0;1&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="var(--mint)"/>
+        <path d="M16 25 A 9 9 0 1 1 16.01 25 Z" fill="var(--cream)"/>
+        <circle cx="16" cy="16" r="9" fill="var(--cream)"/>
+        <rect x="12.5" y="21" width="7" height="11" fill="var(--cream)"/>
+      </svg>
+      <div class="brand-text">
+        <h1>Maze Foundry</h1>
+        <span class="tagline">marble-run maze studio</span>
+      </div>
+    </div>
+    <div class="topbar-note mono">modular tile system · Ø-matched grooves · STL out</div>
+  </header>
+
+  <main class="workspace">
+    <!-- ══════════ PALETTE ══════════ -->
+    <aside class="panel palette-panel">
+      <div class="panel-title">Pieces</div>
+      <div class="palette" id="palette"></div>
+      <div class="hint-block">
+        <div class="hint"><kbd>click</kbd> place piece</div>
+        <div class="hint"><kbd>click again</kbd> rotate 90°</div>
+        <div class="hint"><kbd>right-click</kbd> erase</div>
+        <div class="hint"><kbd>R</kbd> rotate · <kbd>1–9</kbd> pick</div>
+      </div>
+    </aside>
+
+    <!-- ══════════ STAGE ══════════ -->
+    <section class="panel stage">
+      <div class="stage-view" id="editorView">
+        <div class="stage-toolbar">
+          <button class="btn btn-ghost" id="sampleBtn">◇ Load sample</button>
+          <button class="btn btn-ghost" id="clearBtn">Clear board</button>
+          <span class="issues-badge mono" id="issuesBadge" hidden></span>
+        </div>
+        <div class="canvas-scroll">
+          <canvas id="editorCanvas"></canvas>
+        </div>
+        <div class="xsection-bar">
+          <span class="xsection-cap mono">SIDE VIEW</span>
+          <canvas id="xsectionCanvas"></canvas>
+        </div>
+      </div>
+
+      <div class="stage-view viewer-view" id="viewerView" hidden>
+        <canvas id="viewerCanvas"></canvas>
+        <div class="viewer-overlay viewer-topleft">
+          <button class="btn btn-ghost" id="backBtn">← Back to editor</button>
+        </div>
+        <div class="viewer-overlay viewer-topright">
+          <button class="btn btn-solid" id="export3mfBtn">⤓ Export 3MF</button>
+          <button class="btn btn-ghost btn-sm" id="exportBtn" title="Single-colour STL backup">STL</button>
+        </div>
+        <div class="viewer-overlay viewer-bottom mono" id="viewerInfo"></div>
+      </div>
+    </section>
+
+    <!-- ══════════ SETTINGS ══════════ -->
+    <aside class="panel settings-panel">
+      <div class="panel-title">Appearance</div>
+      <div class="color-slots">
+        <button type="button" class="color-slot" id="slotBody">
+          <span class="slot-chip" id="chipBody"></span>
+          <span class="slot-meta">
+            <span class="slot-role">Top / body</span>
+            <span class="slot-name mono" id="nameBody">Turquoise</span>
+          </span>
+          <span class="slot-caret">▾</span>
+        </button>
+        <button type="button" class="color-slot" id="slotGroove">
+          <span class="slot-chip" id="chipGroove"></span>
+          <span class="slot-meta">
+            <span class="slot-role">Grooves</span>
+            <span class="slot-name mono" id="nameGroove">Beige</span>
+          </span>
+          <span class="slot-caret">▾</span>
+        </button>
+      </div>
+      <div class="slot-note mono">Bambu Lab PLA colours · named in the 3MF</div>
+
+      <div class="panel-title fab-title">Fabrication</div>
+
+      <div class="field-grid">
+        <label class="field">
+          <span>Columns</span>
+          <div class="stepper">
+            <button type="button" class="step-btn" data-for="colsInput" data-step="-1">−</button>
+            <input type="number" id="colsInput" min="2" max="12" step="1" value="6" />
+            <button type="button" class="step-btn" data-for="colsInput" data-step="1">+</button>
+          </div>
+        </label>
+        <label class="field">
+          <span>Rows</span>
+          <div class="stepper">
+            <button type="button" class="step-btn" data-for="rowsInput" data-step="-1">−</button>
+            <input type="number" id="rowsInput" min="2" max="12" step="1" value="6" />
+            <button type="button" class="step-btn" data-for="rowsInput" data-step="1">+</button>
+          </div>
+        </label>
+        <label class="field">
+          <span>Tile size <em class="mono">mm</em></span>
+          <input type="number" id="cellInput" min="16" max="60" step="1" value="32" />
+        </label>
+        <label class="field">
+          <span>Marble Ø <em class="mono">mm</em></span>
+          <input type="number" id="marbleInput" min="4" max="30" step="0.5" value="12" />
+        </label>
+        <label class="field">
+          <span>Groove depth <em class="mono">mm</em></span>
+          <input type="number" id="depthInput" min="2" max="20" step="0.5" value="7.5" />
+        </label>
+        <label class="field">
+          <span>Base height <em class="mono">mm</em></span>
+          <input type="number" id="baseInput" min="6" max="40" step="1" value="14" />
+        </label>
+        <div class="field field-span">
+          <span>Handle</span>
+          <div class="segmented" id="handleSeg">
+            <button type="button" data-mode="none" class="on">None</button>
+            <button type="button" data-mode="grips">Side grips</button>
+            <button type="button" data-mode="paddle">Paddle</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="board-readout">
+        <span class="readout-label">Board</span>
+        <span class="readout-value mono" id="boardDims">192 × 192 mm</span>
+      </div>
+
+      <button class="btn-generate" id="generateBtn">
+        <span>Generate 3D mesh</span>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+      <div class="gen-note" id="genNote">Place at least one piece to generate.</div>
+    </aside>
+  </main>
+</body>
+<script type="module" src="/src/main.js"></script>
+</html>

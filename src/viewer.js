@@ -1,0 +1,170 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+
+export class Viewer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0xf0ece2);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.55;
+
+    this.camera = new THREE.PerspectiveCamera(38, 1, 1, 4000);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.autoRotate = true;
+    this.controls.autoRotateSpeed = 0.8;
+    this.controls.maxPolarAngle = Math.PI * 0.52;
+
+    const key = new THREE.DirectionalLight(0xfff6e8, 1.6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.bias = -0.0004;
+    key.shadow.radius = 6;
+    this.keyLight = key;
+    this.scene.add(key);
+    this.scene.add(new THREE.HemisphereLight(0xfffdf5, 0xcfd8c8, 0.5));
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(4000, 4000),
+      new THREE.ShadowMaterial({ opacity: 0.16 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.02;
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+
+    this.mazeMesh = null;
+    this.marbleMesh = null;
+    this.running = false;
+    this.bodyColor = 0x00b1b7;   // Bambu Turquoise
+    this.grooveColor = 0xf7e6de; // Bambu Beige
+
+    window.addEventListener('resize', () => this.fit());
+  }
+
+  fit() {
+    const w = this.canvas.clientWidth || this.canvas.parentElement.clientWidth;
+    const h = this.canvas.clientHeight || this.canvas.parentElement.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  show(geometry, marble, params) {
+    if (this.mazeMesh) {
+      this.scene.remove(this.mazeMesh);
+      this.mazeMesh.geometry.dispose();
+    }
+    if (this.marbleMesh) {
+      this.scene.remove(this.marbleMesh);
+      this.marbleMesh.geometry.dispose();
+    }
+
+    // two materials matching the geometry groups: 0 = body, 1 = groove
+    this.materials = [
+      new THREE.MeshPhysicalMaterial({
+        color: this.bodyColor,
+        roughness: 0.62,
+        clearcoat: 0.25,
+        clearcoatRoughness: 0.7,
+      }),
+      new THREE.MeshPhysicalMaterial({
+        color: this.grooveColor,
+        roughness: 0.72,
+        clearcoat: 0.12,
+        clearcoatRoughness: 0.8,
+      }),
+    ];
+    this.mazeMesh = new THREE.Mesh(geometry, this.materials);
+    this.mazeMesh.castShadow = true;
+    this.mazeMesh.receiveShadow = true;
+    this.scene.add(this.mazeMesh);
+
+    if (marble) {
+      this.marbleMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(marble.r, 40, 28),
+        new THREE.MeshPhysicalMaterial({ color: this.marbleColor(), roughness: 0.35, clearcoat: 0.6 })
+      );
+      this.marbleMesh.position.set(marble.x, marble.y, marble.z);
+      this.marbleMesh.castShadow = true;
+      this.scene.add(this.marbleMesh);
+    }
+
+    // frame camera
+    geometry.computeBoundingBox();
+    const bb = geometry.boundingBox;
+    const size = new THREE.Vector3();
+    bb.getSize(size);
+    const span = Math.max(size.x, size.z);
+    const dist = span * 1.55;
+    this.camera.position.set(dist * 0.72, dist * 0.85, dist * 0.72);
+    this.controls.target.set(0, params.baseH / 2, 0);
+    this.camera.near = span / 100;
+    this.camera.far = span * 30;
+    this.camera.updateProjectionMatrix();
+
+    this.keyLight.position.set(span * 0.8, span * 1.5, span * 0.5);
+    const cam = this.keyLight.shadow.camera;
+    cam.left = -span; cam.right = span; cam.top = span; cam.bottom = -span;
+    cam.far = span * 5;
+    cam.updateProjectionMatrix();
+
+    this.fit();
+    this.start();
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    const loop = () => {
+      if (!this.running) return;
+      requestAnimationFrame(loop);
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+    };
+    loop();
+  }
+
+  stop() { this.running = false; }
+
+  // marble reads as a neutral glass-ish tint of the body colour
+  marbleColor() {
+    return new THREE.Color(this.bodyColor).lerp(new THREE.Color(0xffffff), 0.45).getHex();
+  }
+
+  setColors(bodyHex, grooveHex) {
+    this.bodyColor = bodyHex;
+    this.grooveColor = grooveHex;
+    if (this.materials) {
+      this.materials[0].color.setHex(bodyHex);
+      this.materials[1].color.setHex(grooveHex);
+    }
+    if (this.marbleMesh) this.marbleMesh.material.color.setHex(this.marbleColor());
+  }
+
+  exportSTL(filename = 'maze.stl') {
+    if (!this.mazeMesh) return;
+    const exporter = new STLExporter();
+    const data = exporter.parse(this.mazeMesh, { binary: true });
+    const blob = new Blob([data.buffer], { type: 'model/stl' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+}
