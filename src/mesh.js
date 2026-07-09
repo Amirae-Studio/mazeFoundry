@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { makeTileQ, DIRS } from './tiles.js';
-import { computeHandles, GRIP, PADDLE } from './handles.js';
+import { computeHandles, convexCorners, GRIP, PADDLE } from './handles.js';
 
 // Builds a watertight maze block: a heightfield top surface with channels carved
 // as sphere-swept grooves (circular cross-section → marble rolls smoothly),
@@ -68,6 +68,39 @@ export function buildMazeMesh(cells, params) {
   // sampling resolution per cell edge
   const N = Math.max(20, Math.min(44, Math.round(cellMM / 0.8)));
 
+  // ── rounded silhouette corners ──
+  // Convex corners of the footprint are rounded by radially projecting samples
+  // in the corner-cut region onto an arc of radius R. R stays below the channel
+  // shoulder, so the cut region is always solid — grooves are never touched.
+  // Walls and bottom reuse the warped top samples, so they follow the arc.
+  const R = params.roundEdges ? Math.min(6, (s - halfW) * 0.7) : 0;
+  const cornerCuts = new Map(); // "c,r" -> [{ax, az, sx, sz}] arc centers, mm
+  if (R > 0.5) {
+    for (const cc of convexCorners(cells)) {
+      const key = `${cc.c},${cc.r}`;
+      if (!cornerCuts.has(key)) cornerCuts.set(key, []);
+      cornerCuts.get(key).push({
+        ax: cc.X * cellMM + cc.sx * R,
+        az: cc.Z * cellMM + cc.sz * R,
+        sx: cc.sx,
+        sz: cc.sz,
+      });
+    }
+  }
+  const warp = (cellKey, x, y) => {
+    const list = cornerCuts.get(cellKey);
+    if (!list) return [x, y];
+    for (const cc of list) {
+      const dx = x - cc.ax, dy = y - cc.az;
+      if (dx * cc.sx > 0 || dy * cc.sz > 0) continue;               // toward the corner only
+      if (Math.abs(dx) > R + 1e-6 || Math.abs(dy) > R + 1e-6) continue; // corner square only
+      const len = Math.hypot(dx, dy);
+      if (len <= R) continue;
+      return [cc.ax + (dx * R) / len, cc.az + (dy * R) / len];
+    }
+    return [x, y];
+  };
+
   const positions = [];
   const bodyIdx = [];   // material 0
   const grooveIdx = []; // material 1
@@ -79,14 +112,14 @@ export function buildMazeMesh(cells, params) {
 
   for (const p of parsed.values()) {
     const { c, r } = p;
+    const cellKey = `${c},${r}`;
     for (let j = 0; j <= N; j++) {
       for (let i = 0; i <= N; i++) {
         const gx = c * N + i;
         const gy = r * N + j;
         const key = `${gx},${gy}`;
         if (topIdx.has(key)) continue;
-        const x = c * cellMM + (i / N) * cellMM;
-        const y = r * cellMM + (j / N) * cellMM;
+        const [x, y] = warp(cellKey, c * cellMM + (i / N) * cellMM, r * cellMM + (j / N) * cellMM);
         topIdx.set(key, pushVert(x, heightAt(p, x, y), y));
       }
     }

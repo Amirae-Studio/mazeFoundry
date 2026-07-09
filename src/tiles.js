@@ -28,9 +28,10 @@ export const TILE_TYPES = {
   roundabout: { name: 'Roundabout',  conns: [true, true, true, true],    chamber: true, key: '7' },
   deadend:    { name: 'Dead End',    conns: [true, false, false, false], stub: true, key: '8' },
   trap:       { name: 'Trap',        conns: [true, false, false, false], chamber: true, trap: true, key: '9' },
+  filler:     { name: 'Filler',      conns: [false, false, false, false], solid: true, key: '0' },
 };
 
-export const TILE_ORDER = ['start', 'straight', 'curve', 'tee', 'cross', 'basin', 'roundabout', 'deadend', 'trap'];
+export const TILE_ORDER = ['start', 'straight', 'curve', 'tee', 'cross', 'basin', 'roundabout', 'deadend', 'trap', 'filler'];
 
 // Visual ratios shared between the 2D editor and 3D defaults
 export const CHANNEL_RATIO = 0.5;  // channel width / cell size
@@ -71,6 +72,11 @@ export function makeTileQ(type, rot, geom) {
   const w = s - wHalf; // shoulder width = corner fillet radius
   const conns = connsOf(type, rot);
   const open = [0, 1, 2, 3].filter((d) => conns[d]);
+
+  if (TILE_TYPES[type].solid) {
+    // filler: plain solid block, no channel anywhere
+    return () => s;
+  }
 
   if (type === 'straight') {
     // distance to the center axis line

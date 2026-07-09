@@ -18,7 +18,7 @@ const paletteEl = $('palette');
 const paletteButtons = new Map();
 
 // preview rotations chosen to read well at a glance
-const PREVIEW_ROT = { start: 1, straight: 1, curve: 1, tee: 1, cross: 0, basin: 1, roundabout: 0, deadend: 1, trap: 1 };
+const PREVIEW_ROT = { start: 1, straight: 1, curve: 1, tee: 1, cross: 0, basin: 1, roundabout: 0, deadend: 1, trap: 1, filler: 0 };
 
 const previewCtxs = []; // [{ ctx, type }] so thumbnails can be recoloured
 
@@ -79,7 +79,7 @@ window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   const k = e.key.toLowerCase();
   if (k === 'r') { editor.rotateSelection(); return; }
-  if (k === 'e' || k === '0') { selectPiece('eraser'); return; }
+  if (k === 'e') { selectPiece('eraser'); return; }
   for (const type of TILE_ORDER) {
     if (TILE_TYPES[type].key === k) { selectPiece(type); return; }
   }
@@ -107,6 +107,22 @@ function setHandleMode(mode) {
   editor.setHandleMode(mode);
 }
 
+let roundEdges = false;
+const edgeSeg = $('edgeSeg');
+
+edgeSeg.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-edge]');
+  if (!b) return;
+  setRoundEdges(b.dataset.edge === 'round');
+  save();
+});
+
+function setRoundEdges(on) {
+  roundEdges = on;
+  for (const b of edgeSeg.children) b.classList.toggle('on', (b.dataset.edge === 'round') === on);
+  editor.setRoundEdges(on);
+}
+
 function readParams() {
   return {
     cellMM: +inputs.cell.value || 32,
@@ -114,6 +130,7 @@ function readParams() {
     grooveDepth: +inputs.depth.value || 7.5,
     baseH: +inputs.base.value || 14,
     handleMode,
+    roundEdges,
   };
 }
 
@@ -188,10 +205,11 @@ $('exportBtn').addEventListener('click', () => viewer.exportSTL('maze-foundry.st
 
 $('export3mfBtn').addEventListener('click', () => {
   if (!viewer.mazeMesh) return;
-  const blob = export3MF(viewer.mazeMesh.geometry, [
-    { name: `${bodyFil.name} (Bambu ${bodyFil.line})`, hex: bodyFil.hex },
-    { name: `${grooveFil.name} (Bambu ${grooveFil.line})`, hex: grooveFil.hex },
-  ]);
+  const mats = [{ name: `${bodyFil.name} (Bambu ${bodyFil.line})`, hex: bodyFil.hex }];
+  if (colorMode === 'double') {
+    mats.push({ name: `${grooveFil.name} (Bambu ${grooveFil.line})`, hex: grooveFil.hex });
+  }
+  const blob = export3MF(viewer.mazeMesh.geometry, mats);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'maze-foundry.3mf';
@@ -209,15 +227,38 @@ const lumOf = (a) => (a[0] * 0.299 + a[1] * 0.587 + a[2] * 0.114) / 255;
 
 let bodyFil = findFilament('Turquoise'); // default: teal scheme
 let grooveFil = findFilament('Beige');
+let colorMode = 'double'; // 'single' → one filament; grooves keep a neutral tone in 2D
+const DEFAULT_GROOVE = findFilament('Beige');
+
+const colorModeSeg = $('colorModeSeg');
+colorModeSeg.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-cmode]');
+  if (!b) return;
+  setColorMode(b.dataset.cmode);
+  applyColors();
+});
+
+function setColorMode(mode) {
+  colorMode = mode;
+  for (const b of colorModeSeg.children) b.classList.toggle('on', b.dataset.cmode === mode);
+  $('slotGroove').hidden = mode === 'single';
+  $('roleBody').textContent = mode === 'single' ? 'Colour' : 'Top / body';
+}
 
 function applyColors() {
   const bodyRgb = hexToRgb(bodyFil.hex);
-  const grooveRgb = hexToRgb(grooveFil.hex);
+  // single-colour prints keep neutral grooves in the flat 2D views so the
+  // channels stay readable; the 3D preview shows the true one-colour part
+  const grooveEff = colorMode === 'single' ? DEFAULT_GROOVE : grooveFil;
+  const grooveRgb = hexToRgb(grooveEff.hex);
 
   setTileTheme({ base: bodyRgb, channel: grooveRgb, trap: TRAP_RGB });
   editor.render();
   redrawPreviews();
-  viewer.setColors(hexToNum(bodyFil.hex), hexToNum(grooveFil.hex));
+  viewer.setColors(
+    hexToNum(bodyFil.hex),
+    colorMode === 'single' ? hexToNum(bodyFil.hex) : hexToNum(grooveFil.hex)
+  );
 
   // UI chrome follows the body colour; guard against very light/white picks
   const lum = lumOf(bodyRgb);
@@ -306,9 +347,16 @@ for (const b of document.querySelectorAll('.step-btn')) {
 function refreshXSection() {
   drawXSection($('xsectionCanvas'), readParams(), {
     body: hexToRgb(bodyFil.hex),
-    groove: hexToRgb(grooveFil.hex),
+    groove: hexToRgb((colorMode === 'single' ? DEFAULT_GROOVE : grooveFil).hex),
   });
 }
+
+// ── reset everything ──
+$('resetBtn').addEventListener('click', () => {
+  if (!confirm('Reset Maze Foundry to its default state? This clears the board, colours and all settings.')) return;
+  localStorage.removeItem('maze-foundry');
+  location.reload();
+});
 
 // ── sample maze (echoes the reference sheet: start → junctions → trap → end) ──
 const S = (dirs) => new Set(dirs.map((d) => DIR_NAME[d]));
@@ -317,6 +365,8 @@ const SAMPLE = [
   [1, 0, 'straight', ['E', 'W']],
   [2, 0, 'basin', ['E', 'W']],
   [3, 0, 'curve', ['W', 'S']],
+  [0, 1, 'filler', []],
+  [0, 2, 'filler', []],
   [1, 1, 'curve', ['E', 'S']],
   [2, 1, 'tee', ['E', 'S', 'W']],
   [3, 1, 'roundabout', ['N', 'E', 'S', 'W']],
@@ -342,7 +392,7 @@ function save() {
     rows: editor.rows,
     tiles: [...editor.cells.entries()].map(([k, v]) => [...k.split(',').map(Number), v.type, v.rot]),
     params: readParams(),
-    colors: { body: bodyFil.name, groove: grooveFil.name },
+    colors: { body: bodyFil.name, groove: grooveFil.name, mode: colorMode },
   };
   localStorage.setItem('maze-foundry', JSON.stringify(data));
 }
@@ -358,9 +408,13 @@ function restore() {
     if (data.colors) {
       bodyFil = findFilament(data.colors.body);
       grooveFil = findFilament(data.colors.groove);
+      if (['single', 'double'].includes(data.colors.mode)) setColorMode(data.colors.mode);
     }
     if (['none', 'grips', 'paddle'].includes(data.params.handleMode)) {
       setHandleMode(data.params.handleMode);
+    }
+    if (typeof data.params.roundEdges === 'boolean') {
+      setRoundEdges(data.params.roundEdges);
     }
     editor.load(data.cols, data.rows, data.tiles);
     return true;

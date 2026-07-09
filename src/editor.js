@@ -1,5 +1,5 @@
-import { TILE_TYPES, DIRS, connsOf, drawTile, THEME } from './tiles.js';
-import { computeHandles, GRIP, PADDLE } from './handles.js';
+import { TILE_TYPES, DIRS, connsOf, drawTile, THEME, CHANNEL_RATIO } from './tiles.js';
+import { computeHandles, convexCorners, GRIP, PADDLE } from './handles.js';
 
 const CELL_PX = 80;
 const PAD = 64;
@@ -17,6 +17,7 @@ export class Editor {
     this.seqCounter = 0;
     this.cellMM = 32;
     this.handleMode = 'none';
+    this.roundEdges = false;
     this.padL = PAD;
     this.padT = PAD;
     this.onChange = onChange || (() => {});
@@ -45,6 +46,11 @@ export class Editor {
   setHandleMode(mode) {
     this.handleMode = mode;
     this.resize();
+  }
+
+  setRoundEdges(on) {
+    this.roundEdges = on;
+    this.render();
   }
 
   resize() {
@@ -194,6 +200,35 @@ export class Editor {
     for (const k of this.cells.keys()) {
       const [c, r] = k.split(',').map(Number);
       ctx.strokeRect(c * CELL_PX, r * CELL_PX, CELL_PX, CELL_PX);
+    }
+
+    // rounded silhouette corners: punch out the wedge between corner and arc
+    if (this.roundEdges) {
+      const shoulder = (this.cellMM / 2) * (1 - CHANNEL_RATIO);
+      const Rpx = Math.min(6, shoulder * 0.7) * (CELL_PX / this.cellMM);
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      for (const cc of convexCorners(this.cells)) {
+        const cx = cc.X * CELL_PX;
+        const cz = cc.Z * CELL_PX;
+        const ax = cx + cc.sx * Rpx;
+        const az = cz + cc.sz * Rpx;
+        const a1 = Math.atan2(cz - az, cx + cc.sx * Rpx - ax); // tangent on the horizontal edge
+        const a2 = Math.atan2(cz + cc.sz * Rpx - az, cx - ax); // tangent on the vertical edge
+        let da = a2 - a1;
+        while (da > Math.PI) da -= Math.PI * 2;
+        while (da < -Math.PI) da += Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cz);
+        ctx.lineTo(cx + cc.sx * Rpx, cz);
+        for (let t = 0; t <= 10; t++) {
+          const a = a1 + da * (t / 10);
+          ctx.lineTo(ax + Rpx * Math.cos(a), az + Rpx * Math.sin(a));
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     // mismatch ticks

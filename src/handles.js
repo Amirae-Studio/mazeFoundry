@@ -11,6 +11,29 @@ export const PADDLE = { len: 48, width: 34, cornerR: 14 };   // south stem
 
 const DIR_IDX = { N: 0, E: 1, S: 2, W: 3 };
 
+// Convex corners of the board silhouette — lattice points touched by exactly
+// one occupied cell. Used for the rounded-edges option (mesh + 2D preview).
+// Returns lattice coords (cell units) plus the inward direction and owner cell.
+export function convexCorners(cells) {
+  const occ = (c, r) => cells.has(`${c},${r}`);
+  const seen = new Set();
+  const out = [];
+  for (const k of cells.keys()) {
+    const [c, r] = k.split(',').map(Number);
+    for (const [dx, dz] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const X = c + dx, Z = r + dz;
+      const key = `${X},${Z}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const owners = [[X - 1, Z - 1], [X, Z - 1], [X - 1, Z], [X, Z]].filter(([a, b]) => occ(a, b));
+      if (owners.length !== 1) continue;
+      const [oc, or] = owners[0];
+      out.push({ X, Z, sx: oc === X ? 1 : -1, sz: or === Z ? 1 : -1, c: oc, r: or });
+    }
+  }
+  return out;
+}
+
 export function computeHandles(cells, mode, cellMM) {
   if (!mode || mode === 'none' || cells.size === 0) return [];
   const coords = [...cells.keys()].map((k) => k.split(',').map(Number));
@@ -71,7 +94,8 @@ function sideRun(cells, coords, side, minR, maxR, cellMM) {
   const run = bestRun(items, (minR + maxR + 1) / 2);
   if (!run) return null;
   const runLen = run[run.length - 1].pos - run[0].pos + 1;
-  const span = Math.min(GRIP.spanMax, Math.max(24, runLen * cellMM - 8), runLen * cellMM - 4);
+  // 16 mm end margin keeps grips clear of rounded silhouette corners
+  const span = Math.min(GRIP.spanMax, Math.max(24, runLen * cellMM - 16), runLen * cellMM - 6);
   return {
     kind: 'grip',
     side,

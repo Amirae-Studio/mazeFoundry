@@ -97,7 +97,8 @@ export function export3MF(geometry, materials, title = 'Maze Foundry board') {
 
   const tris = [];
   for (const grp of geometry.groups) {
-    const mat = grp.materialIndex;
+    // single-material export: every triangle uses the object default material
+    const mat = Math.min(grp.materialIndex, materials.length - 1);
     const attr = mat === 0 ? '' : ` pid="1" p1="${mat}"`;
     for (let i = grp.start; i < grp.start + grp.count; i += 3) {
       tris.push(`<triangle v1="${index.getX(i)}" v2="${index.getX(i + 1)}" v3="${index.getX(i + 2)}"${attr}/>`);
