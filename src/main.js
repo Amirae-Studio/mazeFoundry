@@ -6,6 +6,10 @@ import { buildMazeMesh } from './mesh.js';
 import { Viewer } from './viewer.js';
 import { export3MF } from './export3mf.js';
 import { drawXSection } from './xsection.js';
+import { auth } from './auth.js';
+import { isConfigured } from './supabase.js';
+import { initLibrary, openLibrary } from './library.js';
+import { refreshIcons } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -182,12 +186,34 @@ function onEditorChange() {
   save();
 }
 
+// ── stage view switching (editor / 3D viewer) ──
+function showView(name) {
+  $('editorView').hidden = name !== 'editor';
+  $('viewerView').hidden = name !== 'viewer';
+  if (name !== 'viewer') viewer.stop();
+}
+
+// ── page routing (#/ studio · #/community · #/mine) ──
+function route() {
+  const h = location.hash;
+  const mode = h.startsWith('#/community') ? 'community' : h.startsWith('#/mine') ? 'mine' : null;
+  $('studioPage').hidden = !!mode;
+  $('libraryPage').hidden = !mode;
+  for (const a of document.querySelectorAll('.nav-link')) {
+    a.classList.toggle('active', a.dataset.page === (mode || 'studio'));
+  }
+  if (mode) {
+    showView('editor'); // park the stage so the 3D loop isn't running off-screen
+    openLibrary(mode);
+  }
+}
+window.addEventListener('hashchange', route);
+
 generateBtn.addEventListener('click', () => {
   const params = readParams();
   const { geometry, marble, handles } = buildMazeMesh(editor.cells, params);
   viewer.show(geometry, marble, params);
-  $('editorView').hidden = true;
-  $('viewerView').hidden = false;
+  showView('viewer');
   const tris = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
   const handleNote = handles ? ` · ${handleMode === 'grips' ? `${handles} side grip${handles > 1 ? 's' : ''}` : 'paddle handle'}` : '';
   $('viewerInfo').textContent =
@@ -195,15 +221,19 @@ generateBtn.addEventListener('click', () => {
   viewer.fit();
 });
 
-$('backBtn').addEventListener('click', () => {
-  viewer.stop();
-  $('viewerView').hidden = true;
-  $('editorView').hidden = false;
-});
+$('backBtn').addEventListener('click', () => showView('editor'));
 
-$('exportBtn').addEventListener('click', () => viewer.exportSTL('maze-foundry.stl'));
+// downloads are gated behind sign-in + a MakerWorld access code
+function gated(fn) {
+  return () => {
+    if (!auth.canDownload()) { openUnlockModal(); return; }
+    fn();
+  };
+}
 
-$('export3mfBtn').addEventListener('click', () => {
+$('exportBtn').addEventListener('click', gated(() => viewer.exportSTL('maze-foundry.stl')));
+
+$('export3mfBtn').addEventListener('click', gated(() => {
   if (!viewer.mazeMesh) return;
   const mats = [{ name: `${bodyFil.name} (Bambu ${bodyFil.line})`, hex: bodyFil.hex }];
   if (colorMode === 'double') {
@@ -215,7 +245,81 @@ $('export3mfBtn').addEventListener('click', () => {
   a.download = 'maze-foundry.3mf';
   a.click();
   URL.revokeObjectURL(a.href);
+}));
+
+// ── account UI + unlock modal ──
+const accountArea = $('accountArea');
+const unlockModal = $('unlockModal');
+const escHtml = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function renderAccount() {
+  if (!isConfigured) {
+    accountArea.innerHTML =
+      '<span class="account-off mono" title="Add Supabase keys to .env.local — see SUPABASE_SETUP.md">cloud off</span>';
+    return;
+  }
+  if (!auth.user) {
+    accountArea.innerHTML = '<button type="button" class="btn btn-ghost btn-sm" id="signInBtn">Sign in with Google</button>';
+    accountArea.querySelector('#signInBtn').addEventListener('click', () => auth.signIn());
+    return;
+  }
+  const meta = auth.user.user_metadata || {};
+  const name = meta.full_name || auth.user.email || 'signed in';
+  accountArea.innerHTML = `
+    ${meta.avatar_url ? `<img class="avatar" src="${escHtml(meta.avatar_url)}" alt="" referrerpolicy="no-referrer">` : ''}
+    <span class="account-name" title="${escHtml(name)}">${escHtml(name)}</span>
+    <span class="lock-badge ${auth.unlocked ? 'is-open' : ''}" id="lockBadge">${auth.unlocked ? '✓ unlocked' : '🔒 locked'}</span>
+    <button type="button" class="btn btn-ghost btn-sm" id="signOutBtn">Sign out</button>`;
+  accountArea.querySelector('#signOutBtn').addEventListener('click', () => auth.signOut());
+  if (!auth.unlocked) accountArea.querySelector('#lockBadge').addEventListener('click', openUnlockModal);
+}
+
+function updateExportButtons() {
+  const locked = !auth.canDownload();
+  $('export3mfBtn').textContent = locked ? '🔒 Export 3MF' : '⤓ Export 3MF';
+  $('exportBtn').textContent = locked ? '🔒 STL' : 'STL';
+}
+
+function refreshUnlockModal() {
+  $('unlockConfig').hidden = isConfigured;
+  $('unlockSignin').hidden = !isConfigured || !!auth.user;
+  $('unlockRedeem').hidden = !isConfigured || !auth.user || auth.unlocked;
+  $('unlockDone').hidden = !isConfigured || !auth.user || !auth.unlocked;
+}
+
+function openUnlockModal() {
+  refreshUnlockModal();
+  $('redeemErr').textContent = '';
+  unlockModal.hidden = false;
+  if (!$('unlockRedeem').hidden) $('accessCodeInput').focus();
+}
+
+$('unlockClose').addEventListener('click', () => { unlockModal.hidden = true; });
+unlockModal.addEventListener('click', (e) => { if (e.target === unlockModal) unlockModal.hidden = true; });
+$('modalSignInBtn').addEventListener('click', () => auth.signIn());
+
+async function submitRedeem() {
+  const btn = $('redeemBtn');
+  btn.disabled = true;
+  btn.textContent = '…';
+  const result = await auth.redeem($('accessCodeInput').value);
+  btn.disabled = false;
+  btn.textContent = 'Unlock';
+  $('redeemErr').textContent = result.ok ? '' : result.message;
+  if (result.ok) refreshUnlockModal();
+}
+
+$('redeemBtn').addEventListener('click', submitRedeem);
+$('accessCodeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitRedeem(); });
+
+auth.onChange(() => {
+  renderAccount();
+  updateExportButtons();
+  if (!unlockModal.hidden) refreshUnlockModal();
 });
+renderAccount();
+updateExportButtons();
+auth.init();
 
 // ── appearance: two Bambu-filament colour slots ──
 const PAPER = [241, 238, 230];
@@ -331,7 +435,13 @@ function closePop() { pop.hidden = true; popSlot = null; }
 $('slotBody').addEventListener('click', (e) => { e.stopPropagation(); popSlot === 'body' ? closePop() : openPop('body', e.currentTarget); });
 $('slotGroove').addEventListener('click', (e) => { e.stopPropagation(); popSlot === 'groove' ? closePop() : openPop('groove', e.currentTarget); });
 document.addEventListener('click', (e) => { if (!pop.hidden && !pop.contains(e.target)) closePop(); });
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePop(); });
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closePop();
+    $('unlockModal').hidden = true;
+    $('saveModal').hidden = true;
+  }
+});
 
 // ── steppers (columns / rows) ──
 for (const b of document.querySelectorAll('.step-btn')) {
@@ -385,46 +495,77 @@ const SAMPLE = [
 $('sampleBtn').addEventListener('click', () => editor.load(5, 4, SAMPLE));
 $('clearBtn').addEventListener('click', () => editor.clear());
 
-// ── persistence ──
-function save() {
-  const data = {
+// ── design (de)serialisation ──
+// One shape for localStorage persistence AND the cloud library.
+function currentDesign() {
+  return {
     cols: editor.cols,
     rows: editor.rows,
     tiles: [...editor.cells.entries()].map(([k, v]) => [...k.split(',').map(Number), v.type, v.rot]),
     params: readParams(),
     colors: { body: bodyFil.name, groove: grooveFil.name, mode: colorMode },
   };
-  localStorage.setItem('maze-foundry', JSON.stringify(data));
+}
+
+function applyDesign(data) {
+  if (!data || !Array.isArray(data.tiles)) return false;
+  const p = data.params || {};
+  if (p.cellMM) inputs.cell.value = p.cellMM;
+  if (p.marbleD) inputs.marble.value = p.marbleD;
+  if (p.grooveDepth) inputs.depth.value = p.grooveDepth;
+  if (p.baseH) inputs.base.value = p.baseH;
+  if (data.colors) {
+    bodyFil = findFilament(data.colors.body);
+    grooveFil = findFilament(data.colors.groove);
+    if (['single', 'double'].includes(data.colors.mode)) setColorMode(data.colors.mode);
+  }
+  if (['none', 'grips', 'paddle'].includes(p.handleMode)) setHandleMode(p.handleMode);
+  if (typeof p.roundEdges === 'boolean') setRoundEdges(p.roundEdges);
+  editor.load(data.cols || 5, data.rows || 4, data.tiles);
+  applyColors();
+  return true;
+}
+
+// small 2D board snapshot for library cards
+function renderThumbnail() {
+  const S = Math.max(14, Math.floor(280 / Math.max(editor.cols, editor.rows)));
+  const cv = document.createElement('canvas');
+  cv.width = editor.cols * S;
+  cv.height = editor.rows * S;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#f4f1e9';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  for (const [k, cell] of editor.cells) {
+    const [c, r] = k.split(',').map(Number);
+    drawTile(ctx, cell.type, cell.rot, c * S, r * S, S);
+  }
+  return cv.toDataURL('image/jpeg', 0.82);
+}
+
+// ── persistence ──
+function save() {
+  localStorage.setItem('maze-foundry', JSON.stringify(currentDesign()));
 }
 
 function restore() {
   try {
     const data = JSON.parse(localStorage.getItem('maze-foundry'));
-    if (!data) return false;
-    inputs.cell.value = data.params.cellMM;
-    inputs.marble.value = data.params.marbleD;
-    inputs.depth.value = data.params.grooveDepth;
-    inputs.base.value = data.params.baseH;
-    if (data.colors) {
-      bodyFil = findFilament(data.colors.body);
-      grooveFil = findFilament(data.colors.groove);
-      if (['single', 'double'].includes(data.colors.mode)) setColorMode(data.colors.mode);
-    }
-    if (['none', 'grips', 'paddle'].includes(data.params.handleMode)) {
-      setHandleMode(data.params.handleMode);
-    }
-    if (typeof data.params.roundEdges === 'boolean') {
-      setRoundEdges(data.params.roundEdges);
-    }
-    editor.load(data.cols, data.rows, data.tiles);
-    return true;
+    return data ? applyDesign(data) : false;
   } catch {
     return false;
   }
 }
 
 // ── boot ──
+initLibrary({
+  currentDesign,
+  applyDesign,
+  renderThumbnail,
+  gotoStudio: () => { location.hash = '#/'; },
+});
 if (!restore()) {
   editor.load(5, 4, SAMPLE);
 }
 applyColors();
+refreshIcons();
+route();
