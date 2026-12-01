@@ -84,8 +84,8 @@
     <aside class="panel palette-panel">
       <div class="seg-pad mode-pad">
         <div class="segmented" id="modeSeg">
-          <button type="button" data-mode="tiles" class="on">Tile builder</button>
-          <button type="button" data-mode="lab">Labyrinth</button>
+          <button type="button" data-mode="lab" class="on">Labyrinth</button>
+          <button type="button" data-mode="tiles">Tile builder</button>
         </div>
       </div>
 
@@ -94,63 +94,63 @@
 
       <div class="lab-panel lab-only">
         <div class="panel-title">Labyrinth</div>
-        <div class="field-grid">
-          <div class="field field-span">
-            <span>Shape</span>
-            <div class="segmented" id="labShapeSeg">
-              <button type="button" data-v="rect" class="on">Square</button>
-              <button type="button" data-v="circle">Circle</button>
-            </div>
+
+        <div class="opt-group">
+          <div class="opt-label">Shape</div>
+          <div class="opt-cards" id="labShapeSeg">
+            <button type="button" class="opt-card" data-v="rect">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><rect x="7" y="3" width="26" height="22" rx="1.5"/><path d="M7 11h9M24 3v9M16 18v7M24 18h9M16 11v7"/></svg>
+              <span>Square</span>
+            </button>
+            <button type="button" class="opt-card" data-v="circle">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M20 2.5A11.5 11.5 0 1 1 12 5.7"/><path d="M14.5 14A5.5 5.5 0 1 0 20 8.5"/><path d="M20 2.5v6M25.5 14h6"/><circle cx="20" cy="14" r="1.2"/></svg>
+              <span>Circle</span>
+            </button>
           </div>
-          <label class="field lab-rect-only">
-            <span>Columns</span>
-            <input type="number" data-lab="cols" min="3" max="40" step="1" />
-          </label>
-          <label class="field lab-rect-only">
-            <span>Rows</span>
-            <input type="number" data-lab="rows" min="3" max="40" step="1" />
-          </label>
-          <label class="field field-span lab-circle-only">
-            <span>Rings</span>
-            <input type="number" data-lab="rings" min="2" max="20" step="1" />
-          </label>
-          <div class="field field-span">
-            <span>Style</span>
-            <div class="segmented" id="labStyleSeg">
-              <button type="button" data-v="winding" class="on" title="Long, snaking corridors">Winding</button>
-              <button type="button" data-v="branchy" title="Many short dead ends">Branchy</button>
-            </div>
-          </div>
-          <label class="field" title="Holes beside the solution path — miss the turn and the marble drops">
-            <span>Trap holes</span>
-            <input type="number" data-lab="holes" min="0" max="60" step="1" />
-          </label>
-          <label class="field" title="Share of dead ends opened into loops">
-            <span>Loops <em class="mono">%</em></span>
-            <input type="number" data-lab="loops" min="0" max="60" step="5" />
-          </label>
-          <label class="field">
-            <span>Marble Ø <em class="mono">mm</em></span>
-            <input type="number" data-lab="marbleD" min="4" max="30" step="0.5" />
-          </label>
-          <label class="field">
-            <span>Wall height <em class="mono">mm</em></span>
-            <input type="number" data-lab="wallH" min="3" max="60" step="0.5" />
-          </label>
-          <label class="field">
-            <span>Wall thick <em class="mono">mm</em></span>
-            <input type="number" data-lab="wallT" min="1.2" max="8" step="0.1" />
-          </label>
-          <label class="field">
-            <span>Floor <em class="mono">mm</em></span>
-            <input type="number" data-lab="floorT" min="1.6" max="12" step="0.5" />
-          </label>
-          <label class="field field-span">
-            <span>Seed</span>
-            <input type="number" data-lab="seed" min="0" step="1" />
-          </label>
-          <div class="field field-span field-hint mono" id="labHint"></div>
         </div>
+
+        <div class="opt-group">
+          <div class="opt-label">Style</div>
+          <div class="opt-cards" id="labStyleSeg">
+            <button type="button" class="opt-card" data-v="winding" title="Long, snaking corridors">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M5 5h28v6H8v6h25v6H6"/></svg>
+              <span>Winding</span>
+            </button>
+            <button type="button" class="opt-card" data-v="branchy" title="Many short dead ends">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M5 14h30M12 14V6M12 6h5M20 14v9M20 23h-5M28 14V7M28 23v-9"/></svg>
+              <span>Branchy</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="opt-group">
+          <div class="opt-label">Corners</div>
+          <div class="opt-cards" id="labCornerSeg">
+            <button type="button" class="opt-card" data-v="sharp" title="Square wall ends and corners">
+              <svg viewBox="0 0 40 28" aria-hidden="true" class="ill-sharp"><path d="M9 23V6h22"/></svg>
+              <span>Sharp</span>
+            </button>
+            <button type="button" class="opt-card" data-v="round" title="Rounded wall ends, filleted corners">
+              <svg viewBox="0 0 40 28" aria-hidden="true" class="ill-round"><path d="M9 23V12a6 6 0 0 1 6-6h16"/></svg>
+              <span>Rounded</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="opt-label opt-label-pad">Size</div>
+        <div class="sliders" data-sliders="size"></div>
+        <div class="opt-label opt-label-pad">Challenge</div>
+        <div class="sliders" data-sliders="play"></div>
+        <div class="opt-label opt-label-pad">Print dimensions</div>
+        <div class="sliders" data-sliders="dims"></div>
+
+        <div class="opt-label opt-label-pad">Seed</div>
+        <div class="seed-row">
+          <i data-lucide="hash" class="seed-icon"></i>
+          <input type="number" data-lab="seed" min="0" step="1" class="mono" aria-label="Seed" />
+          <button type="button" class="seed-dice" id="labDiceBtn" title="Random seed"><i data-lucide="dices"></i></button>
+        </div>
+        <div class="field-hint mono lab-hint" id="labHint"></div>
       </div>
 
       <div class="hint-block tile-only">
@@ -158,7 +158,6 @@
         <div class="hint"><kbd>click again</kbd> rotate 90°</div>
         <div class="hint"><kbd>right-click</kbd> erase</div>
         <div class="hint"><kbd>R</kbd> rotate · <kbd>0–9</kbd> pick</div>
-        <div class="hint"><kbd>[</kbd> <kbd>]</kbd> level · <kbd>shift-click</kbd> set level</div>
       </div>
     </aside>
 
@@ -170,16 +169,6 @@
           <button class="btn btn-ghost lab-only" id="labSolveBtn" aria-pressed="false">Show solution</button>
           <button class="btn btn-ghost tile-only" id="sampleBtn">◇ Load sample</button>
           <button class="btn btn-ghost tile-only" id="clearBtn">Clear board</button>
-          <div class="level-picker tile-only" title="Height level for new pieces · [ and ] to change · shift-click a tile to give it this level">
-            <span class="level-cap mono">LEVEL</span>
-            <div class="segmented" id="levelSeg">
-              <button type="button" data-level="0" class="on">0</button>
-              <button type="button" data-level="1">1</button>
-              <button type="button" data-level="2">2</button>
-              <button type="button" data-level="3">3</button>
-              <button type="button" data-level="4">4</button>
-            </div>
-          </div>
           <span class="issues-badge mono" id="issuesBadge" hidden></span>
         </div>
         <div class="canvas-scroll">
@@ -334,12 +323,12 @@
     <div class="modal-card">
       <button type="button" class="modal-close" id="saveClose" aria-label="Close">×</button>
       <h2 class="modal-title">Save maze</h2>
-      <p class="modal-sub">Saves a snapshot of the current board to your account — every save is a new entry in your history.</p>
+      <p class="modal-sub" id="saveSub">Saves a snapshot of the current board to your account — every save is a new entry in your history.</p>
 
       <label class="redeem-label" for="saveTitleInput">Name</label>
       <input id="saveTitleInput" class="save-title-input" autocomplete="off" maxlength="80" />
 
-      <label class="redeem-label">Visibility</label>
+      <label class="redeem-label" id="visLabel">Visibility</label>
       <div class="vis-options" id="visOptions">
         <button type="button" class="vis-opt on" data-vis="private">
           <i data-lucide="lock"></i><b>Private</b><span>Only you can see it</span>

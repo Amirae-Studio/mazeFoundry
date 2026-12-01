@@ -1,4 +1,4 @@
-import { TILE_TYPES, TILE_ORDER, drawTile, rotForConns, setTileTheme, bridgeRise, MAX_LEVEL } from './tiles.js';
+import { TILE_TYPES, TILE_ORDER, drawTile, rotForConns, setTileTheme, bridgeRise } from './tiles.js';
 import { FILAMENT_LINES, findFilament, hexToRgb, hexToNum } from './filaments.js';
 import { computeHandles } from './handles.js';
 import { Editor } from './editor.js';
@@ -6,13 +6,28 @@ import { buildMazeMesh } from './mesh.js';
 import { LAB_DEFAULTS, normalizeLab, buildLabyrinth, buildLabyrinthMesh, drawLabyrinth } from './labyrinth.js';
 import { Viewer } from './viewer.js';
 import { export3MF } from './export3mf.js';
+import { toSTL, toOBJ, downloadBlob } from './exporters.js';
 import { drawXSection } from './xsection.js';
 import { auth } from './auth.js';
 import { isConfigured } from './supabase.js';
 import { initLibrary, openLibrary } from './library.js';
 import { refreshIcons } from './icons.js';
+import { IN_MAKERLAB } from './env.js';
+import { initMakerLab, exportArtifacts, confirmAction, toast } from './makerlab.js';
 
 const $ = (id) => document.getElementById(id);
+
+const STORAGE_KEY = 'maze-foundry';
+const storage = {
+  get() { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } },
+  set(v) { try { localStorage.setItem(STORAGE_KEY, v); } catch { /* storage unavailable */ } },
+  remove() { try { localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ } },
+};
+
+// Inside MakerLab the host owns accounts, exports and payments: hide the
+// Supabase account / cloud library chrome and connect to the host early.
+document.body.classList.toggle('in-makerlab', IN_MAKERLAB);
+initMakerLab();
 
 // ── editor ──
 const editor = new Editor($('editorCanvas'), { onChange: onEditorChange });
@@ -85,24 +100,10 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'r') { editor.rotateSelection(); return; }
   if (k === 'e') { selectPiece('eraser'); return; }
-  if (k === '[' || k === ']') { setPaintLevel(editor.paintLevel + (k === ']' ? 1 : -1)); return; }
   for (const type of TILE_ORDER) {
     if (TILE_TYPES[type].key === k) { selectPiece(type); return; }
   }
 });
-
-// ── paint level ──
-const levelSeg = $('levelSeg');
-levelSeg.addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-level]');
-  if (b) setPaintLevel(+b.dataset.level);
-});
-
-function setPaintLevel(lv) {
-  editor.paintLevel = Math.max(0, Math.min(MAX_LEVEL, lv));
-  for (const b of levelSeg.children) b.classList.toggle('on', +b.dataset.level === editor.paintLevel);
-  editor.render();
-}
 
 // ── settings ──
 const inputs = {
@@ -237,7 +238,10 @@ function showView(name) {
 // ── page routing (#/ studio · #/community · #/mine) ──
 function route() {
   const h = location.hash;
-  const mode = h.startsWith('#/community') ? 'community' : h.startsWith('#/mine') ? 'mine' : null;
+  // Community needs Supabase sign-in, which can't run in MakerLab; My mazes
+  // works there from this browser's storage
+  const mode = h.startsWith('#/mine') ? 'mine'
+    : h.startsWith('#/community') && !IN_MAKERLAB ? 'community' : null;
   $('studioPage').hidden = !!mode;
   $('libraryPage').hidden = !mode;
   for (const a of document.querySelectorAll('.nav-link')) {
@@ -269,28 +273,65 @@ generateBtn.addEventListener('click', () => {
 
 $('backBtn').addEventListener('click', () => showView('editor'));
 
-// downloads are gated behind sign-in + a MakerWorld access code
+// Standalone site: downloads are gated behind sign-in + a MakerWorld access
+// code. MakerLab: the host owns the export flow, quota and commercial
+// license, so the app must not gate exports itself.
 function gated(fn) {
   return () => {
-    if (!auth.canDownload()) { openUnlockModal(); return; }
+    if (!IN_MAKERLAB && !auth.canDownload()) { openUnlockModal(); return; }
     fn();
   };
 }
 
-$('exportBtn').addEventListener('click', gated(() => viewer.exportSTL('maze-foundry.stl')));
+function exportMaterials() {
+  const lab = mode === 'lab';
+  const mats = [{ role: lab ? 'Walls' : 'Body', name: `${bodyFil.name} (Bambu ${bodyFil.line})`, hex: bodyFil.hex }];
+  if (colorMode === 'double') {
+    mats.push({ role: lab ? 'Floor' : 'Grooves', name: `${grooveFil.name} (Bambu ${grooveFil.line})`, hex: grooveFil.hex });
+  }
+  return mats;
+}
+
+const exportBaseName = () => (mode === 'lab' ? 'maze-foundry-labyrinth' : 'maze-foundry');
+
+let exporting = false;
+async function exportViaMakerLab(format) {
+  const geometry = viewer.exportGeometry;
+  if (!geometry || exporting) return;
+  exporting = true;
+  for (const id of ['export3mfBtn', 'exportBtn']) $(id).disabled = true;
+  try {
+    const base = exportBaseName();
+    const common = {
+      coverImage: viewer.capture(),
+      description: $('viewerInfo').textContent.replace(/ · drag to orbit$/, '').slice(0, 1000),
+    };
+    const artifact = format === 'stl'
+      ? { ...common, fileName: `${base}.stl`, format: 'stl', buffer: toSTL(geometry) }
+      : (() => {
+          const { obj, mtl } = toOBJ(geometry, exportMaterials(), `${base}.mtl`);
+          return { ...common, fileName: `${base}.obj`, format: 'obj', buffer: obj, mtl };
+        })();
+    if (await exportArtifacts([artifact])) await toast('Export ready — happy printing!', 'success');
+  } catch (err) {
+    console.error(err);
+    await toast(`Export failed: ${err?.message ?? err}`, 'error');
+  } finally {
+    exporting = false;
+    for (const id of ['export3mfBtn', 'exportBtn']) $(id).disabled = false;
+  }
+}
+
+$('exportBtn').addEventListener('click', gated(() => {
+  if (!viewer.exportGeometry) return;
+  if (IN_MAKERLAB) { exportViaMakerLab('stl'); return; }
+  downloadBlob(new Blob([toSTL(viewer.exportGeometry)], { type: 'model/stl' }), `${exportBaseName()}.stl`);
+}));
 
 $('export3mfBtn').addEventListener('click', gated(() => {
   if (!viewer.exportGeometry) return;
-  const mats = [{ name: `${bodyFil.name} (Bambu ${bodyFil.line})`, hex: bodyFil.hex }];
-  if (colorMode === 'double') {
-    mats.push({ name: `${grooveFil.name} (Bambu ${grooveFil.line})`, hex: grooveFil.hex });
-  }
-  const blob = export3MF(viewer.exportGeometry, mats);
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'maze-foundry.3mf';
-  a.click();
-  URL.revokeObjectURL(a.href);
+  if (IN_MAKERLAB) { exportViaMakerLab('3mf'); return; }
+  downloadBlob(export3MF(viewer.exportGeometry, exportMaterials()), `${exportBaseName()}.3mf`);
 }));
 
 // ── account UI + unlock modal ──
@@ -321,7 +362,7 @@ function renderAccount() {
 }
 
 function updateExportButtons() {
-  const locked = !auth.canDownload();
+  const locked = !IN_MAKERLAB && !auth.canDownload();
   $('export3mfBtn').textContent = locked ? '🔒 Export 3MF' : '⤓ Export 3MF';
   $('exportBtn').textContent = locked ? '🔒 STL' : 'STL';
 }
@@ -365,7 +406,7 @@ auth.onChange(() => {
 });
 renderAccount();
 updateExportButtons();
-auth.init();
+if (!IN_MAKERLAB) auth.init();
 
 // ── appearance: two Bambu-filament colour slots ──
 const PAPER = [241, 238, 230];
@@ -472,7 +513,8 @@ function openPop(slot, anchor) {
   const cur = document.createElement('div');
   cur.className = 'fil-pop-cur';
   cur.textContent = `${current.name} · ${current.hex}`;
-  pop.addEventListener('mouseleave', () => { cur.textContent = `${current.name} · ${current.hex}`; });
+  // property, not addEventListener: one handler per open, not one more each time
+  pop.onmouseleave = () => { cur.textContent = `${current.name} · ${current.hex}`; };
   pop.appendChild(cur);
 
   const rect = anchor.getBoundingClientRect();
@@ -514,9 +556,14 @@ function refreshXSection() {
 }
 
 // ── reset everything ──
-$('resetBtn').addEventListener('click', () => {
-  if (!confirm('Reset Maze Foundry to its default state? This clears the board, colours and all settings.')) return;
-  localStorage.removeItem('maze-foundry');
+$('resetBtn').addEventListener('click', async () => {
+  const ok = await confirmAction({
+    title: 'Reset to defaults?',
+    content: 'Reset Maze Foundry to its default state? This clears the board, colours and all settings.',
+    confirmText: 'Reset',
+  });
+  if (!ok) return;
+  storage.remove();
   location.reload();
 });
 
@@ -606,7 +653,8 @@ function applyDesign(data) {
   editor.customHandles = Array.isArray(p.customHandles)
     ? p.customHandles.filter((h) => h && h.shape && Number.isInteger(h.c) && Number.isInteger(h.r) && h.d >= 0 && h.d <= 3)
     : [];
-  editor.load(data.cols || 5, data.rows || 4, data.tiles);
+  const dim = (v, d) => Math.max(2, Math.min(12, Math.round(+v) || d));
+  editor.load(dim(data.cols, 5), dim(data.rows, 4), data.tiles);
   if (data.lab) lab = normalizeLab({ ...LAB_DEFAULTS, ...data.lab });
   setMode(data.mode === 'lab' ? 'lab' : 'tiles');
   applyColors();
@@ -646,7 +694,83 @@ let lab = { ...LAB_DEFAULTS };
 let labModel = null;
 let showSolution = false;
 const labCanvas = $('labCanvas');
-const labInputs = [...document.querySelectorAll('[data-lab]')];
+
+// ── labyrinth sliders ──
+// Built from one table so every setting gets the same icon + slider + value
+// + reset layout. `group` picks the panel section, `only` hides it for the
+// other shape.
+const LAB_SLIDERS = [
+  { key: 'cols', group: 'size', label: 'Columns', icon: 'columns-3', min: 3, max: 40, step: 1, only: 'rect' },
+  { key: 'rows', group: 'size', label: 'Rows', icon: 'rows-3', min: 3, max: 40, step: 1, only: 'rect' },
+  { key: 'rings', group: 'size', label: 'Rings', icon: 'target', min: 2, max: 20, step: 1, only: 'circle' },
+  { key: 'holes', group: 'play', label: 'Trap holes', icon: 'circle-dot', min: 0, max: 60, step: 1,
+    title: 'Holes beside the solution path — miss the turn and the marble drops' },
+  { key: 'loops', group: 'play', label: 'Loops', icon: 'repeat', min: 0, max: 60, step: 5, unit: '%',
+    title: 'Share of dead ends opened into loops' },
+  { key: 'marbleD', group: 'dims', label: 'Marble Ø', icon: 'circle', min: 4, max: 30, step: 0.5, unit: 'mm' },
+  { key: 'wallH', group: 'dims', label: 'Wall height', icon: 'move-vertical', min: 3, max: 60, step: 0.5, unit: 'mm' },
+  { key: 'wallT', group: 'dims', label: 'Wall thick', icon: 'move-horizontal', min: 1.2, max: 8, step: 0.1, unit: 'mm' },
+  { key: 'floorT', group: 'dims', label: 'Floor', icon: 'layers', min: 1.6, max: 12, step: 0.5, unit: 'mm' },
+];
+
+const sliderEls = new Map(); // key → { root, input, value }
+for (const cfg of LAB_SLIDERS) {
+  const root = document.createElement('div');
+  root.className = 'slider-row' + (cfg.only === 'rect' ? ' lab-rect-only' : cfg.only === 'circle' ? ' lab-circle-only' : '');
+  if (cfg.title) root.title = cfg.title;
+  root.innerHTML = `
+    <label class="slider">
+      <i data-lucide="${cfg.icon}" class="slider-icon"></i>
+      <span class="slider-label">${cfg.label}</span>
+      <span class="slider-value mono"></span>
+      <input type="range" min="${cfg.min}" max="${cfg.max}" step="${cfg.step}" aria-label="${cfg.label}" />
+    </label>
+    <button type="button" class="slider-reset" title="Reset to default" aria-label="Reset ${cfg.label}"><i data-lucide="rotate-ccw"></i></button>`;
+  document.querySelector(`[data-sliders="${cfg.group}"]`).appendChild(root);
+  const input = root.querySelector('input');
+  const value = root.querySelector('.slider-value');
+  sliderEls.set(cfg.key, { root, input, value, cfg });
+
+  input.addEventListener('input', () => {
+    lab[cfg.key] = +input.value;
+    paintSlider(cfg.key);
+    scheduleRegen();
+  });
+  root.querySelector('.slider-reset').addEventListener('click', () => {
+    lab[cfg.key] = LAB_DEFAULTS[cfg.key];
+    regenLab();
+  });
+}
+
+function paintSlider(key) {
+  const { input, value, cfg, root } = sliderEls.get(key);
+  const v = lab[key];
+  input.value = v;
+  const pct = ((v - cfg.min) / (cfg.max - cfg.min)) * 100;
+  const frac = Math.max(0, Math.min(1, pct / 100));
+  root.style.setProperty('--p', `${frac * 100}%`);
+  root.style.setProperty('--pn', String(frac));
+  // "12 mm", "2.5 mm" — no trailing ".0", so labels keep their room
+  value.textContent = `${+(+v).toFixed(1)}${cfg.unit ? `${cfg.unit === '%' ? '' : ' '}${cfg.unit}` : ''}`;
+  root.classList.toggle('is-default', v === LAB_DEFAULTS[key]);
+}
+
+// Dragging regenerates live, at most once per frame; rounded walls on a
+// big board take a few hundred ms, so wait for a short pause there.
+let regenTimer = 0;
+function scheduleRegen() {
+  clearTimeout(regenTimer);
+  const heavy = lab.corners === 'round' && (lab.shape === 'circle' ? lab.rings > 8 : lab.cols * lab.rows > 400);
+  regenTimer = setTimeout(regenLab, heavy ? 180 : 16);
+}
+
+const seedInput = document.querySelector('[data-lab="seed"]');
+seedInput.addEventListener('change', () => { lab.seed = +seedInput.value; regenLab(); });
+$('labDiceBtn').addEventListener('click', () => {
+  lab.seed = Math.floor(Math.random() * 1e6);
+  regenLab();
+  if (!$('viewerView').hidden) generateLab();
+});
 
 $('modeSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-mode]');
@@ -664,9 +788,11 @@ function setMode(m) {
 }
 
 function syncLabControls() {
-  for (const el of labInputs) el.value = lab[el.dataset.lab];
+  for (const key of sliderEls.keys()) paintSlider(key);
+  seedInput.value = lab.seed;
   for (const b of $('labShapeSeg').children) b.classList.toggle('on', b.dataset.v === lab.shape);
   for (const b of $('labStyleSeg').children) b.classList.toggle('on', b.dataset.v === lab.style);
+  for (const b of $('labCornerSeg').children) b.classList.toggle('on', b.dataset.v === lab.corners);
   document.body.classList.toggle('lab-circle', lab.shape === 'circle');
 }
 
@@ -710,9 +836,6 @@ function updateLabNote() {
   $('labHint').textContent = `corridor ${m.spec.corridor.toFixed(1)} mm (marble + 2.4) · rim ${m.spec.rimT} mm`;
 }
 
-for (const el of labInputs) {
-  el.addEventListener('change', () => { lab[el.dataset.lab] = +el.value; regenLab(); });
-}
 $('labShapeSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
   if (b) { lab.shape = b.dataset.v; regenLab(); }
@@ -720,6 +843,13 @@ $('labShapeSeg').addEventListener('click', (e) => {
 $('labStyleSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
   if (b) { lab.style = b.dataset.v; regenLab(); }
+});
+$('labCornerSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  lab.corners = b.dataset.v;
+  regenLab();
+  if (!$('viewerView').hidden) generateLab(); // update the 3D view in place
 });
 $('labNewBtn').addEventListener('click', () => {
   lab.seed = Math.floor(Math.random() * 1e6);
@@ -745,14 +875,16 @@ function generateLab() {
 }
 
 // ── persistence ──
+// localStorage can throw inside a third-party iframe (blocked/partitioned
+// storage, quota); persistence is a convenience, so never let it break the UI.
 function save() {
-  localStorage.setItem('maze-foundry', JSON.stringify(currentDesign()));
+  storage.set(JSON.stringify(currentDesign()));
 }
 
 function restore() {
   try {
-    const data = JSON.parse(localStorage.getItem('maze-foundry'));
-    return data ? applyDesign(data) : false;
+    const raw = storage.get();
+    return raw ? applyDesign(JSON.parse(raw)) : false;
   } catch {
     return false;
   }
@@ -767,6 +899,7 @@ initLibrary({
 });
 if (!restore()) {
   editor.load(7, 5, SAMPLE);
+  setMode('lab'); // first visit opens on the Labyrinth
 }
 applyColors();
 refreshIcons();

@@ -1,0 +1,28 @@
+{
+  "appId": "maze-foundry",
+  "name": "Maze Foundry",
+  "entryUrl": "http://localhost:5174/",
+  "capabilities": ["export", "dialog", "toast"],
+  "csp": {
+    "script-src": "'self' 'unsafe-inline'",
+    "style-src": "'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "img-src": "'self' data: blob:",
+    "font-src": "'self' https://fonts.gstatic.com",
+    "connect-src": "'self' http://localhost:5174 ws://localhost:5174"
+  },
+  "sandboxOverrides": {
+    "allowScripts": true,
+    "allowDownloads": false,
+    "allowSameOrigin": true,
+    "allowForms": false,
+    "allowPopups": false,
+    "allowPopupsToEscapeSandbox": false,
+    "allowStorageAccessByUserActivation": false
+  },
+  "permissionsOverrides": {
+    "localFonts": false
+  },
+  "membershipType": "free",
+  "membership": { "status": "unpurchased", "functionKeys": [] },
+  "priceInfo": { "functions": [] }
+}

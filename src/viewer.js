@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export class Viewer {
@@ -91,7 +90,10 @@ export class Viewer {
     if (this.marbleMesh) {
       this.scene.remove(this.marbleMesh);
       this.marbleMesh.geometry.dispose();
+      this.marbleMesh.material.dispose();
+      this.marbleMesh = null; // a board without a start piece has no marble
     }
+    if (this.materials) for (const m of this.materials) m.dispose();
 
     // two materials matching the geometry groups: 0 = body, 1 = groove
     this.materials = [
@@ -188,15 +190,20 @@ export class Viewer {
     if (this.marbleMesh) this.marbleMesh.material.color.setHex(this.marbleColor());
   }
 
-  exportSTL(filename = 'maze.stl') {
-    if (!this.mazeMesh) return;
-    const exporter = new STLExporter();
-    const data = exporter.parse(this.mazeMesh, { binary: true });
-    const blob = new Blob([data.buffer], { type: 'model/stl' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(a.href);
+  // PNG snapshot of the current view (cover image for exports). The WebGL
+  // drawing buffer is cleared after compositing, so render right before
+  // reading it back.
+  capture(maxSize = 1024) {
+    this.fit();
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+    const src = this.renderer.domElement;
+    const scale = Math.min(1, maxSize / Math.max(src.width, src.height));
+    if (scale === 1) return src.toDataURL('image/png');
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(src.width * scale);
+    cv.height = Math.round(src.height * scale);
+    cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+    return cv.toDataURL('image/png');
   }
 }

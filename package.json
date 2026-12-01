@@ -5,11 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:makerlab": "vite --mode makerlab",
+    "makerlab:host": "node makerlab/server.cjs",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.2",
+    "clipper-lib": "^6.4.2",
     "lucide": "^1.24.0",
     "three": "^0.166.0"
   },

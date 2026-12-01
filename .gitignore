@@ -19,3 +19,5 @@ dist/
 *.jpg
 *.png
 *.jpeg
+# MakerLab local host simulator (copy from the MakerLab developer kit)
+makerlab/server.cjs

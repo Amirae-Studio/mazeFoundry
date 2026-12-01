@@ -8,10 +8,16 @@
       "port": 5173
     },
     {
-      "name": "maze-foundry-5174",
+      "name": "maze-foundry-makerlab-app",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--", "--port", "5174", "--strictPort"],
+      "runtimeArgs": ["run", "dev:makerlab"],
       "port": 5174
+    },
+    {
+      "name": "makerlab-host",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "makerlab:host"],
+      "port": 8001
     }
   ]
 }

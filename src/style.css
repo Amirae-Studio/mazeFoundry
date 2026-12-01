@@ -728,7 +728,10 @@ kbd {
 }
 
 /* ── Settings ───────────────────────────── */
-.settings-panel { display: flex; flex-direction: column; }
+/* scrolls on short viewports (e.g. inside MakerLab under the host's top bar)
+   so "Generate 3D mesh" is never clipped off the bottom */
+.settings-panel { display: flex; flex-direction: column; overflow-y: auto; min-height: 0; }
+.settings-panel > * { flex-shrink: 0; }
 
 .fab-title {
   border-top: 1px dashed var(--card-edge);
@@ -1057,7 +1060,190 @@ body:not(.lab-circle) .lab-circle-only { display: none !important; }
 .mode-pad { padding-top: 14px; }
 
 .lab-panel { overflow-y: auto; min-height: 0; padding-bottom: 12px; }
-.lab-panel .field-grid { padding-top: 0; }
+
+/* ── labyrinth options: illustrated cards ── */
+.opt-group { padding: 0 16px 10px; }
+.opt-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin-bottom: 6px;
+}
+.opt-label-pad { padding: 6px 16px 0; }
+.opt-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.opt-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px 7px;
+  background: #fff;
+  border: 1px solid var(--card-edge);
+  border-radius: 12px;
+  color: var(--ink-soft);
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.15s;
+}
+.opt-card:hover { border-color: var(--mint); color: var(--ink); transform: translateY(-1px); }
+.opt-card.on {
+  background: var(--mint);
+  border-color: var(--mint-deep);
+  color: #fff;
+  box-shadow: 0 3px 0 var(--mint-deep);
+}
+.opt-card svg {
+  width: 44px;
+  height: 30px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.opt-card .ill-sharp { stroke-width: 4.5; stroke-linecap: square; stroke-linejoin: miter; }
+.opt-card .ill-round { stroke-width: 4.5; }
+.opt-card:focus-visible { outline: 2px solid var(--mint-deep); outline-offset: 2px; }
+
+/* ── labyrinth sliders: icon + label | ticks | value, reset beside ── */
+.sliders { display: flex; flex-direction: column; gap: 6px; padding: 0 9px 8px; }
+.slider-row { display: flex; align-items: center; gap: 0px; --p: 50%; --pn: 0.5; }
+.slider {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 7px;
+  border-radius: 11px;
+  border: 1px solid var(--card-edge);
+  background: #fff;
+  overflow: hidden;
+  cursor: ew-resize;
+}
+/* track strip along the bottom: ticks, the filled part, and a slim thumb */
+.slider::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 7px;
+  height: 4px;
+  border-radius: 2px;
+  background:
+    linear-gradient(var(--mint), var(--mint)) 0 0 / var(--p) 100% no-repeat,
+    repeating-linear-gradient(90deg, var(--card-edge) 0 1px, transparent 1px 10%),
+    var(--paper);
+  pointer-events: none;
+}
+.slider::after {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  left: calc(10px + (100% - 20px) * var(--pn) - 2px);
+  width: 4px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--mint-deep);
+  box-shadow: 0 0 0 2px #fff;
+  pointer-events: none;
+}
+.slider:hover::after { height: 12px; bottom: 3px; }
+.slider:focus-within { border-color: var(--mint); box-shadow: 0 0 0 3px rgba(87, 178, 135, 0.18); }
+.slider-icon { width: 15px; height: 15px; flex: none; color: var(--mint-deep); position: relative; z-index: 1; }
+.slider-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  position: relative;
+  z-index: 1;
+}
+.slider-value {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  position: relative;
+  z-index: 1;
+}
+/* the real range input covers the whole pill, invisible, so it drags + keys */
+.slider input[type='range'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  z-index: 2;
+}
+.slider-reset {
+  appearance: none;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.slider-reset svg { width: 13px; height: 13px; }
+.slider-reset:hover { background: var(--mint-tint); color: var(--mint-deep); }
+.slider-row.is-default .slider-reset { visibility: hidden; }
+
+.seed-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 16px 6px;
+  padding: 0 4px 0 10px;
+  height: 36px;
+  border: 1px solid var(--card-edge);
+  border-radius: 11px;
+  background: #fff;
+}
+.seed-row:focus-within { border-color: var(--mint); box-shadow: 0 0 0 3px rgba(87, 178, 135, 0.18); }
+.seed-icon { width: 15px; height: 15px; color: var(--mint-deep); flex: none; }
+.seed-row input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--ink);
+}
+.seed-dice {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 8px;
+  background: var(--mint-tint);
+  color: var(--mint-deep);
+  cursor: pointer;
+}
+.seed-dice svg { width: 16px; height: 16px; }
+.seed-dice:hover { background: var(--mint); color: #fff; }
+.lab-hint { padding: 2px 16px 0; }
 
 #labCanvas { display: block; }
 
@@ -1066,3 +1252,15 @@ body:not(.lab-circle) .lab-circle-only { display: none !important; }
   color: var(--mint-deep);
   box-shadow: inset 0 0 0 1px var(--mint);
 }
+
+/* ══════════ MakerLab embed ══════════
+   The host provides exports and payments. Google sign-in can't run in its
+   iframe, so Community + account are hidden; Save / My mazes stay, backed
+   by this browser's storage (see library.js). */
+body.in-makerlab .nav-link[data-page="community"],
+body.in-makerlab #accountArea,
+body.in-makerlab #unlockModal,
+body.in-makerlab #visLabel,
+body.in-makerlab #visOptions,
+body.in-makerlab .maze-card .like { display: none !important; }
+.viewer-topright .btn:disabled { opacity: 0.6; cursor: wait; }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { THEME } from './tiles.js';
+import { buildRoundedMesh, drawRoundedPlan } from './labround.js';
 
 // Labyrinth mode: a classic tilt-maze with thin, tall walls on a fine grid,
 // generated from a seed. Square or circular, with optional loops and trap
@@ -29,6 +30,7 @@ export const LAB_DEFAULTS = {
   wallT: 2,
   floorT: 3,
   seed: 20261,
+  corners: 'round', // 'round' (filleted walls, round caps) | 'sharp' (square blocks)
 };
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -49,6 +51,7 @@ export function normalizeLab(lab) {
     wallT: clamp(n(lab.wallT, L.wallT), 1.2, 8),
     floorT: clamp(n(lab.floorT, L.floorT), 1.6, 12),
     seed: Math.round(clamp(n(lab.seed, L.seed), 0, 2 ** 31 - 1)),
+    corners: lab.corners === 'sharp' ? 'sharp' : 'round',
   };
 }
 
@@ -371,7 +374,7 @@ function buildCircle(lab, spec, rng) {
 
   return {
     lab, spec, shape: 'circle', ...m, start,
-    grid: { uB, vB, periodic: true, kind, plan, bands, M },
+    grid: { uB, vB, periodic: true, kind, plan, bands, M, counts },
     cellCenter,
     size: { w: rOut * 2, d: rOut * 2 },
     cells: nbrs.length,
@@ -381,6 +384,13 @@ function buildCircle(lab, spec, rng) {
 // ── mesh ──
 export function buildLabyrinthMesh(model) {
   const { lab, spec, grid } = model;
+  const rb = lab.marbleD / 2;
+  const [sx, sz] = model.cellCenter(model.start);
+  const marble = { x: sx, y: lab.floorT + rb, z: sz, r: rb };
+  if (lab.corners === 'round') {
+    return { geometry: buildRoundedMesh(model), marble, stats: { height: lab.floorT + lab.wallH } };
+  }
+
   const { uB, vB, periodic, kind, plan } = grid;
   const nu = uB.length - 1, nv = vB.length - 1;
   const H = {
@@ -492,9 +502,6 @@ export function buildLabyrinthMesh(model) {
   geometry.addGroup(bodyIdx.length, floorIdx.length, 1);
   geometry.computeVertexNormals();
 
-  const rb = lab.marbleD / 2;
-  const [sx, sz] = model.cellCenter(model.start);
-  const marble = { x: sx, y: lab.floorT + rb, z: sz, r: rb };
   return { geometry, marble, stats: { height: H.wall } };
 }
 
@@ -518,7 +525,9 @@ export function drawLabyrinth(ctx, model, box, opts = {}) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
-  if (!periodic) {
+  if (model.lab.corners === 'round') {
+    drawRoundedPlan(ctx, model, colors);
+  } else if (!periodic) {
     for (let iv = 0; iv < nv; iv++) {
       for (let iu = 0; iu < nu; iu++) {
         ctx.fillStyle = colors[kind(iu, iv)];

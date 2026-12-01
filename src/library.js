@@ -1,11 +1,42 @@
 import { supabase, isConfigured } from './supabase.js';
 import { auth } from './auth.js';
 import { refreshIcons } from './icons.js';
+import { IN_MAKERLAB } from './env.js';
+import { confirmAction, toast } from './makerlab.js';
 
 // Community library + personal maze history, backed by the `mazes`,
 // `maze_likes` and `profiles` tables (see supabase/community.sql).
 // Rendered as full pages (#/community and #/mine — see route() in main.js).
 // Saving opens a dialog (name + Private/Public); every save is a new snapshot.
+//
+// Inside MakerLab there is no account (Google sign-in can't run in the
+// host's iframe), so "My mazes" is kept in this browser's localStorage
+// instead: same cards, same Save dialog, no Community / likes / publishing.
+
+const LOCAL = IN_MAKERLAB;
+const LOCAL_KEY = 'maze-foundry-library';
+
+const localLib = {
+  list() {
+    try {
+      const rows = JSON.parse(localStorage.getItem(LOCAL_KEY) || '[]');
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  },
+  write(rows) {
+    // throws on quota / blocked storage; callers report it
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(rows));
+  },
+  insert(row) {
+    const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    this.write([{ id, created_at: new Date().toISOString(), likes_count: 0, is_public: false, ...row }, ...this.list()]);
+  },
+  remove(id) {
+    this.write(this.list().filter((r) => r.id !== id));
+  },
+};
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -55,6 +86,18 @@ function empty(html) {
 
 async function loadPage() {
   const grid = $('libGrid');
+  if (LOCAL) {
+    const rows = localLib.list();
+    grid.innerHTML = '';
+    if (!rows.length) {
+      empty('No saved mazes yet — hit <b>Save</b> (top right) in the studio. Mazes are kept in this browser.');
+      return;
+    }
+    setStatus(`${rows.length} maze${rows.length === 1 ? '' : 's'} · saved in this browser`);
+    for (const row of rows) grid.appendChild(card(row));
+    refreshIcons();
+    return;
+  }
   if (!isConfigured) {
     empty('Supabase isn’t configured — see <b>SUPABASE_SETUP.md</b> to enable the community library.');
     return;
@@ -103,8 +146,8 @@ async function refreshLikes() {
 }
 
 function card(row) {
-  const mine = auth.user && row.owner === auth.user.id;
-  const author = row.profiles || {};
+  const mine = LOCAL ? false : auth.user && row.owner === auth.user.id; // local: no publish toggle
+  const author = LOCAL ? { display_name: new Date(row.created_at).toLocaleDateString() } : row.profiles || {};
   const liked = myLikes.has(row.id);
   const p = row.data?.params || {};
   const size = row.data?.sizeLabel
@@ -126,7 +169,7 @@ function card(row) {
     <div class="maze-actions">
       <button type="button" class="card-btn like ${liked ? 'is-liked' : ''}" data-act="like"><i data-lucide="heart"></i> ${row.likes_count}</button>
       ${mine ? `<button type="button" class="card-btn" data-act="publish" title="Toggle community visibility">${row.is_public ? 'Public' : 'Private'}</button>` : ''}
-      ${mine ? '<button type="button" class="card-btn danger" data-act="delete" title="Delete"><i data-lucide="trash-2"></i></button>' : ''}
+      ${mine || LOCAL ? '<button type="button" class="card-btn danger" data-act="delete" title="Delete"><i data-lucide="trash-2"></i></button>' : ''}
       <button type="button" class="card-btn primary" data-act="open"><i data-lucide="folder-open"></i> Open</button>
     </div>`;
   el.addEventListener('click', (e) => {
@@ -171,7 +214,18 @@ async function act(action, row, btn) {
   }
 
   if (action === 'delete') {
-    if (!confirm(`Delete “${row.title}” from your mazes?`)) return;
+    // confirmAction: native confirm() is blocked inside MakerLab's iframe
+    const ok = await confirmAction({
+      title: 'Delete maze?',
+      content: `Delete “${row.title}” from your mazes?`,
+      confirmText: 'Delete',
+    });
+    if (!ok) return;
+    if (LOCAL) {
+      try { localLib.remove(row.id); } catch { await toast('Couldn’t update browser storage.', 'error'); }
+      loadPage();
+      return;
+    }
     const { error } = await supabase.from('mazes').delete().eq('id', row.id);
     if (!error) loadPage();
   }
@@ -179,17 +233,22 @@ async function act(action, row, btn) {
 
 // ── save dialog ──
 function openSaveDialog() {
-  if (!isConfigured) {
-    alert('Supabase isn’t configured — see SUPABASE_SETUP.md.');
-    return;
+  if (!LOCAL) {
+    if (!isConfigured) {
+      toast('Supabase isn’t configured — see SUPABASE_SETUP.md.');
+      return;
+    }
+    if (!auth.user) { auth.signIn(); return; }
   }
-  if (!auth.user) { auth.signIn(); return; }
 
   const design = deps.currentDesign();
   if (!design.tiles.length && design.mode !== 'lab') {
-    alert('Place some pieces first.');
+    toast('Place some pieces first.', 'warning');
     return;
   }
+  $('saveSub').textContent = LOCAL
+    ? 'Saves a snapshot of the current board in this browser — find it under My mazes.'
+    : 'Saves a snapshot of the current board to your account — every save is a new entry in your history.';
   $('saveTitleInput').value = design.mode === 'lab'
     ? `Labyrinth ${design.sizeLabel}`
     : `Maze ${design.cols * design.params.cellMM} × ${design.rows * design.params.cellMM} mm`;
@@ -212,18 +271,29 @@ async function submitSave() {
   submit.disabled = true;
   submit.textContent = 'Saving…';
 
-  const { error } = await supabase.from('mazes').insert({
-    owner: auth.user.id,
-    title,
-    data: design,
-    thumbnail: deps.renderThumbnail(),
-    is_public: saveVis === 'public',
-  });
+  let error = null;
+  if (LOCAL) {
+    try {
+      localLib.insert({ title, data: design, thumbnail: deps.renderThumbnail() });
+    } catch (err) {
+      error = err;
+    }
+  } else {
+    ({ error } = await supabase.from('mazes').insert({
+      owner: auth.user.id,
+      title,
+      data: design,
+      thumbnail: deps.renderThumbnail(),
+      is_public: saveVis === 'public',
+    }));
+  }
 
   submit.disabled = false;
   submit.textContent = 'Save maze';
   if (error) {
-    $('saveErr').textContent = 'Couldn’t save — try again.';
+    $('saveErr').textContent = LOCAL
+      ? 'Couldn’t save — browser storage is full or blocked. Delete a few saved mazes and retry.'
+      : 'Couldn’t save — try again.';
     return;
   }
 

@@ -45,7 +45,13 @@ export class Editor {
     this.changed();
   }
 
-  setCellMM(mm) { this.cellMM = mm; this.render(); }
+  // handle padding around the board is sized in mm → px, so a new tile size
+  // needs a resize, not just a redraw (otherwise grips/paddles get clipped)
+  setCellMM(mm) {
+    if (mm === this.cellMM) return;
+    this.cellMM = mm;
+    this.resize();
+  }
 
   setRise(rise) {
     if (rise === this.rise) return;
@@ -173,8 +179,11 @@ export class Editor {
     this.rows = rows;
     this.cells.clear();
     this.seqCounter = 0;
-    for (const [c, r, type, rot, level] of tiles) {
-      if (!TILE_TYPES[type]) continue;
+    for (let [c, r, type, rot, level] of tiles) {
+      // saved / shared designs are untrusted: skip tiles outside the grid
+      if (!TILE_TYPES[type] || !Number.isInteger(c) || !Number.isInteger(r)) continue;
+      if (c < 0 || r < 0 || c >= cols || r >= rows) continue;
+      rot = ((Math.round(+rot) || 0) % 4 + 4) % 4;
       const lv = Math.max(0, Math.min(MAX_LEVEL, Math.round(+level || 0)));
       this.cells.set(this.key(c, r), { type, rot, seq: this.seqCounter++, level: lv });
     }
