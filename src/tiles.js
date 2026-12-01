@@ -10,6 +10,9 @@
 //   · 3-way / 4-way   — open plaza: solid strips on closed sides plus
 //                        quarter-circle corner fillets between open sides
 //   · start / trap    — chamber dish joined to a neck strip
+//   · ramp            — straight strip whose surface climbs one level
+//   · bridge / tunnel — a path passing under a raised roof; the bridge roof
+//                        carries a second path across the top
 
 export const DIRS = [
   [0, -1], // N
@@ -24,18 +27,54 @@ export const TILE_TYPES = {
   curve:      { name: 'Curve',       conns: [true, true, false, false],  key: '3' },
   tee:        { name: '3 Way',       conns: [true, true, true, false],   key: '4' },
   cross:      { name: '4 Way',       conns: [true, true, true, true],    key: '5' },
-  basin:      { name: 'Basin',       conns: [true, false, true, false],  chamber: true, key: '6' },
+  ramp:       { name: 'Ramp',        conns: [true, false, true, false],  ramp: true, key: 'u' },
+  bridge:     { name: 'Bridge',      conns: [true, true, true, true],    bridge: true, key: 'b' },
+  tunnel:     { name: 'Tunnel',      conns: [true, false, true, false],  tunnel: true, key: 't' },
+  basin:     { name: 'Basin',       conns: [true, false, true, false],  chamber: true, key: '6' },
   roundabout: { name: 'Roundabout',  conns: [true, true, true, true],    chamber: true, key: '7' },
   deadend:    { name: 'Dead End',    conns: [true, false, false, false], stub: true, key: '8' },
   trap:       { name: 'Trap',        conns: [true, false, false, false], chamber: true, trap: true, key: '9' },
   filler:     { name: 'Filler',      conns: [false, false, false, false], solid: true, key: '0' },
 };
 
-export const TILE_ORDER = ['start', 'straight', 'curve', 'tee', 'cross', 'basin', 'roundabout', 'deadend', 'trap', 'filler'];
+export const TILE_ORDER = ['start', 'straight', 'curve', 'tee', 'cross', 'ramp', 'bridge', 'tunnel', 'basin', 'roundabout', 'deadend', 'trap', 'filler'];
 
 // Visual ratios shared between the 2D editor and 3D defaults
 export const CHANNEL_RATIO = 0.5;  // channel width / cell size
 export const CHAMBER_RATIO = 0.81; // chamber dish diameter / cell size
+
+// ── height levels ──
+// Every tile sits on an integer level; level n's top is baseH + n·levelMM.
+// A ramp climbs from its level (low end) to level + 1 in its uphill direction,
+// which is its rotation (rot 0 = uphill toward N). Bridge / tunnel tiles run
+// their tunnel along N–S when rot is even (E–W when odd); the roof sits
+// `rise` levels above the tunnel floor — enough for the marble, headroom and
+// a printable roof under the bridge's own groove.
+export const MAX_LEVEL = 4;
+export const TUNNEL_CLEAR = 2;  // mm of headroom above the marble in a tunnel
+export const TUNNEL_ROOF = 2;   // mm of solid between tunnel ceiling and deck groove
+
+export function bridgeRise(marbleD, levelMM) {
+  return Math.max(1, Math.ceil((marbleD + TUNNEL_CLEAR + TUNNEL_ROOF) / levelMM - 1e-9));
+}
+
+// level of the path surface where opening d meets the neighbouring tile
+export function edgeLevel(cell, d, rise) {
+  const t = TILE_TYPES[cell.type];
+  const lv = cell.level || 0;
+  if (t.ramp) return d === cell.rot ? lv + 1 : lv;
+  if (t.bridge) return d % 2 === cell.rot % 2 ? lv : lv + rise;
+  return lv;
+}
+
+// level of the tile's top surface along side d (ramp sides slope: midpoint)
+export function sideTop(cell, d, rise) {
+  const t = TILE_TYPES[cell.type];
+  const lv = cell.level || 0;
+  if (t.bridge || t.tunnel) return lv + rise;
+  if (t.ramp) return d === cell.rot ? lv + 1 : d === (cell.rot + 2) % 4 ? lv : lv + 0.5;
+  return lv;
+}
 
 export function connsOf(type, rot) {
   const base = TILE_TYPES[type].conns;
@@ -73,10 +112,14 @@ export function makeTileQ(type, rot, geom) {
   const conns = connsOf(type, rot);
   const open = [0, 1, 2, 3].filter((d) => conns[d]);
 
-  if (TILE_TYPES[type].solid) {
-    // filler: plain solid block, no channel anywhere
+  if (TILE_TYPES[type].solid || TILE_TYPES[type].tunnel) {
+    // filler: plain solid block; tunnel: solid roof (its path runs underneath)
     return () => s;
   }
+  // ramp surface channel is a straight strip; the bridge roof carries a
+  // straight strip across the tunnel axis
+  if (TILE_TYPES[type].ramp) return makeTileQ('straight', rot % 2, geom);
+  if (TILE_TYPES[type].bridge) return makeTileQ('straight', (rot + 1) % 2, geom);
 
   if (type === 'straight') {
     // distance to the center axis line
@@ -174,30 +217,81 @@ function tileSprite(type, rot, sizePx) {
   const img = cctx.createImageData(n, n);
 
   const s = sizePx / 2;
-  const qf = makeTileQ(type, rot, {
+  const geom = {
     s,
     wHalf: sizePx * CHANNEL_RATIO / 2,
     dishR: sizePx * CHAMBER_RATIO / 2,
-  });
-  const base = TILE_TYPES[type].trap ? THEME.trap : THEME.base;
+  };
+  const tt = TILE_TYPES[type];
+  const qf = makeTileQ(type, rot, geom);
+  // hidden path running under a bridge / tunnel roof
+  const qUnder = tt.bridge || tt.tunnel ? makeTileQ('straight', rot % 2, geom) : null;
+  const base = tt.trap ? THEME.trap : THEME.base;
   const chan = THEME.channel;
+  const shadow = mixC(base, [16, 24, 20], 0.34);
+  const [ux, uy] = DIRS[rot];
   const aa = 1.4 / SPRITE_RES; // anti-alias band in px-units
+  const cover = (q) => { const t = 0.5 - q / (2 * aa); return t < 0 ? 0 : t > 1 ? 1 : t; };
 
   let p = 0;
   for (let j = 0; j < n; j++) {
     const y = ((j + 0.5) / n) * sizePx - s;
     for (let i = 0; i < n; i++) {
       const x = ((i + 0.5) / n) * sizePx - s;
-      const q = qf(x, y);
-      let t = 0.5 - q / (2 * aa); // 1 → channel, 0 → base
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      img.data[p++] = base[0] + (chan[0] - base[0]) * t;
-      img.data[p++] = base[1] + (chan[1] - base[1]) * t;
-      img.data[p++] = base[2] + (chan[2] - base[2]) * t;
+      const t = cover(qf(x, y)); // 1 → channel, 0 → base
+      let r = base[0] + (chan[0] - base[0]) * t;
+      let g = base[1] + (chan[1] - base[1]) * t;
+      let b = base[2] + (chan[2] - base[2]) * t;
+      if (qUnder) {
+        const u = cover(qUnder(x, y)) * (1 - t);
+        r += (shadow[0] - r) * u; g += (shadow[1] - g) * u; b += (shadow[2] - b) * u;
+      }
+      if (tt.ramp) {
+        // darker at the low end, full brightness at the top of the climb
+        const k = 0.8 + 0.2 * ((x * ux + y * uy) / sizePx + 0.5);
+        r *= k; g *= k; b *= k;
+      }
+      img.data[p++] = r;
+      img.data[p++] = g;
+      img.data[p++] = b;
       img.data[p++] = 255;
     }
   }
   cctx.putImageData(img, 0, 0);
+
+  // vector marks in sprite pixels, rotated so local "up" is the tile's rot
+  cctx.save();
+  cctx.translate(n / 2, n / 2);
+  cctx.rotate((rot * Math.PI) / 2);
+  cctx.lineCap = 'round';
+  cctx.lineJoin = 'round';
+  if (tt.ramp) {
+    // uphill chevrons
+    cctx.strokeStyle = rgbStr(mixC(chan, [20, 30, 26], 0.45));
+    cctx.lineWidth = n * 0.05;
+    for (const off of [n * 0.13, -n * 0.1]) {
+      cctx.beginPath();
+      cctx.moveTo(-n * 0.12, off + n * 0.06);
+      cctx.lineTo(0, off - n * 0.06);
+      cctx.lineTo(n * 0.12, off + n * 0.06);
+      cctx.stroke();
+    }
+  } else if (qUnder) {
+    // dashed centre line marks the hidden tunnel path
+    cctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+    cctx.lineWidth = n * 0.035;
+    cctx.setLineDash([n * 0.07, n * 0.07]);
+    // a bridge's own channel crosses on top, so the dashes stop at its banks
+    const gap = tt.bridge ? n * (CHANNEL_RATIO / 2 + 0.03) : 0;
+    cctx.beginPath();
+    cctx.moveTo(0, -n / 2);
+    cctx.lineTo(0, -gap);
+    cctx.moveTo(0, gap);
+    cctx.lineTo(0, n / 2);
+    cctx.stroke();
+  }
+  cctx.restore();
+
   spriteCache.set(key, cv);
   return cv;
 }

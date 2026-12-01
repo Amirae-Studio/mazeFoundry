@@ -107,7 +107,8 @@ function card(row) {
   const author = row.profiles || {};
   const liked = myLikes.has(row.id);
   const p = row.data?.params || {};
-  const size = row.data?.cols && p.cellMM ? `${row.data.cols * p.cellMM}×${row.data.rows * p.cellMM}mm` : '';
+  const size = row.data?.sizeLabel
+    || (row.data?.cols && p.cellMM ? `${row.data.cols * p.cellMM}×${row.data.rows * p.cellMM}mm` : '');
 
   const el = document.createElement('div');
   el.className = 'maze-card';
@@ -185,11 +186,13 @@ function openSaveDialog() {
   if (!auth.user) { auth.signIn(); return; }
 
   const design = deps.currentDesign();
-  if (!design.tiles.length) {
+  if (!design.tiles.length && design.mode !== 'lab') {
     alert('Place some pieces first.');
     return;
   }
-  $('saveTitleInput').value = `Maze ${design.cols * design.params.cellMM} × ${design.rows * design.params.cellMM} mm`;
+  $('saveTitleInput').value = design.mode === 'lab'
+    ? `Labyrinth ${design.sizeLabel}`
+    : `Maze ${design.cols * design.params.cellMM} × ${design.rows * design.params.cellMM} mm`;
   saveVis = 'private';
   for (const opt of $('visOptions').children) opt.classList.toggle('on', opt.dataset.vis === 'private');
   $('saveErr').textContent = '';

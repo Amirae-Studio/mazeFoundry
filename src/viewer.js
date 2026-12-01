@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export class Viewer {
   constructor(canvas) {
@@ -13,7 +14,20 @@ export class Viewer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xf0ece2);
+    // soft studio backdrop, darker toward the floor, so pale prints and
+    // light filament colours still stand out
+    const bg = document.createElement('canvas');
+    bg.width = 2;
+    bg.height = 256;
+    const bctx = bg.getContext('2d');
+    const grad = bctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, '#e6e2d8');
+    grad.addColorStop(1, '#bdb6a8');
+    bctx.fillStyle = grad;
+    bctx.fillRect(0, 0, 2, 256);
+    const bgTex = new THREE.CanvasTexture(bg);
+    bgTex.colorSpace = THREE.SRGBColorSpace;
+    this.scene.background = bgTex;
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -36,10 +50,14 @@ export class Viewer {
     this.keyLight = key;
     this.scene.add(key);
     this.scene.add(new THREE.HemisphereLight(0xfffdf5, 0xcfd8c8, 0.5));
+    // cool rim light from behind so terrace edges and step walls read
+    const rim = new THREE.DirectionalLight(0xdfeaff, 0.55);
+    this.rimLight = rim;
+    this.scene.add(rim);
 
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(4000, 4000),
-      new THREE.ShadowMaterial({ opacity: 0.16 })
+      new THREE.ShadowMaterial({ opacity: 0.22 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.02;
@@ -47,6 +65,7 @@ export class Viewer {
     this.scene.add(ground);
 
     this.mazeMesh = null;
+    this.exportGeometry = null; // indexed, two material groups (3MF export)
     this.marbleMesh = null;
     this.running = false;
     this.bodyColor = 0x00b1b7;   // Bambu Turquoise
@@ -64,7 +83,7 @@ export class Viewer {
     this.camera.updateProjectionMatrix();
   }
 
-  show(geometry, marble, params) {
+  show(geometry, marble) {
     if (this.mazeMesh) {
       this.scene.remove(this.mazeMesh);
       this.mazeMesh.geometry.dispose();
@@ -89,15 +108,27 @@ export class Viewer {
         clearcoatRoughness: 0.8,
       }),
     ];
-    this.mazeMesh = new THREE.Mesh(geometry, this.materials);
+    // Display copy with creased normals: smooth inside grooves and ramps,
+    // crisp at groove lips, step walls and the board rim.
+    this.exportGeometry = geometry;
+    this.mazeMesh = new THREE.Mesh(toCreasedNormals(geometry, Math.PI / 6), this.materials);
     this.mazeMesh.castShadow = true;
     this.mazeMesh.receiveShadow = true;
     this.scene.add(this.mazeMesh);
 
     if (marble) {
+      // glassy marble: partly transmissive with a glossy clear coat
       this.marbleMesh = new THREE.Mesh(
-        new THREE.SphereGeometry(marble.r, 40, 28),
-        new THREE.MeshPhysicalMaterial({ color: this.marbleColor(), roughness: 0.35, clearcoat: 0.6 })
+        new THREE.SphereGeometry(marble.r, 48, 32),
+        new THREE.MeshPhysicalMaterial({
+          color: this.marbleColor(),
+          roughness: 0.06,
+          transmission: 0.55,
+          thickness: marble.r * 1.6,
+          ior: 1.5,
+          clearcoat: 1,
+          clearcoatRoughness: 0.04,
+        })
       );
       this.marbleMesh.position.set(marble.x, marble.y, marble.z);
       this.marbleMesh.castShadow = true;
@@ -109,15 +140,16 @@ export class Viewer {
     const bb = geometry.boundingBox;
     const size = new THREE.Vector3();
     bb.getSize(size);
-    const span = Math.max(size.x, size.z);
+    const span = Math.max(size.x, size.z, size.y);
     const dist = span * 1.55;
     this.camera.position.set(dist * 0.72, dist * 0.85, dist * 0.72);
-    this.controls.target.set(0, params.baseH / 2, 0);
+    this.controls.target.set(0, size.y / 2, 0);
     this.camera.near = span / 100;
     this.camera.far = span * 30;
     this.camera.updateProjectionMatrix();
 
     this.keyLight.position.set(span * 0.8, span * 1.5, span * 0.5);
+    this.rimLight.position.set(-span * 0.9, span * 0.7, -span * 1.1);
     const cam = this.keyLight.shadow.camera;
     cam.left = -span; cam.right = span; cam.top = span; cam.bottom = -span;
     cam.far = span * 5;

@@ -5,3 +5,17 @@ dist/
 .DS_Store
 .env
 *.stl
+*.webp
+*.jpg
+*.png
+*.jpeg
+*.gif
+*.svg
+*.ico
+*.bmp
+*.tiff
+*.tif
+*.webp
+*.jpg
+*.png
+*.jpeg

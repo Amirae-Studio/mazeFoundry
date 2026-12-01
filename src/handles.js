@@ -1,4 +1,4 @@
-import { connsOf } from './tiles.js';
+import { connsOf, DIRS } from './tiles.js';
 
 // Handle / grip placement. Handles attach to flat outer walls of the board —
 // a run of edge tiles that share the same outermost row/column AND have no
@@ -6,10 +6,24 @@ import { connsOf } from './tiles.js';
 // border notch). Shared by the 2D editor (dashed preview) and the mesh builder.
 // All output dimensions are in board mm coordinates.
 
-export const GRIP = { ext: 30, spanMax: 76, cornerR: 10 };   // side tabs
+export const GRIP = { ext: 30, spanMax: 60, cornerR: 10 };   // side tabs (≤ 2 tiles)
 export const PADDLE = { len: 48, width: 34, cornerR: 14 };   // south stem
+export const CUSTOM = { ext: 30, spanRatio: 0.8, cornerR: 9, cylR: 13, sphereR: 14 }; // user-placed
 
 const DIR_IDX = { N: 0, E: 1, S: 2, W: 3 };
+
+// every outer-wall edge (occupied cell ↔ empty neighbour) — used by the
+// custom-handle placement markers and validity checks
+export function boundaryEdges(cells) {
+  const out = [];
+  for (const k of cells.keys()) {
+    const [c, r] = k.split(',').map(Number);
+    for (let d = 0; d < 4; d++) {
+      if (!cells.has(`${c + DIRS[d][0]},${r + DIRS[d][1]}`)) out.push({ c, r, d });
+    }
+  }
+  return out;
+}
 
 // Convex corners of the board silhouette — lattice points touched by exactly
 // one occupied cell. Used for the rounded-edges option (mesh + 2D preview).
@@ -65,7 +79,7 @@ function bestRun(items, centerPos) {
   let run = [];
   const flush = () => {
     if (!run.length) return;
-    const len = Math.min(run.length, 3);
+    const len = Math.min(run.length, 2); // grips never span more than 2 tiles
     const mid = (run[0].pos + run[run.length - 1].pos + 1) / 2;
     const score = len * 100 - Math.abs(mid - centerPos);
     if (!best || score > best.score) best = { run: [...run], score };
@@ -94,8 +108,9 @@ function sideRun(cells, coords, side, minR, maxR, cellMM) {
   const run = bestRun(items, (minR + maxR + 1) / 2);
   if (!run) return null;
   const runLen = run[run.length - 1].pos - run[0].pos + 1;
-  // 16 mm end margin keeps grips clear of rounded silhouette corners
-  const span = Math.min(GRIP.spanMax, Math.max(24, runLen * cellMM - 16), runLen * cellMM - 6);
+  // span is capped at 2 tiles; end margin keeps grips clear of rounded corners
+  const effLen = Math.min(runLen, 2);
+  const span = Math.min(GRIP.spanMax, Math.max(24, effLen * cellMM - 16), effLen * cellMM - 6);
   return {
     kind: 'grip',
     side,

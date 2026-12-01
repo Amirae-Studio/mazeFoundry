@@ -82,13 +82,83 @@
   <main class="workspace" id="studioPage">
     <!-- ══════════ PALETTE ══════════ -->
     <aside class="panel palette-panel">
-      <div class="panel-title">Pieces</div>
-      <div class="palette" id="palette"></div>
-      <div class="hint-block">
+      <div class="seg-pad mode-pad">
+        <div class="segmented" id="modeSeg">
+          <button type="button" data-mode="tiles" class="on">Tile builder</button>
+          <button type="button" data-mode="lab">Labyrinth</button>
+        </div>
+      </div>
+
+      <div class="panel-title tile-only">Pieces</div>
+      <div class="palette tile-only" id="palette"></div>
+
+      <div class="lab-panel lab-only">
+        <div class="panel-title">Labyrinth</div>
+        <div class="field-grid">
+          <div class="field field-span">
+            <span>Shape</span>
+            <div class="segmented" id="labShapeSeg">
+              <button type="button" data-v="rect" class="on">Square</button>
+              <button type="button" data-v="circle">Circle</button>
+            </div>
+          </div>
+          <label class="field lab-rect-only">
+            <span>Columns</span>
+            <input type="number" data-lab="cols" min="3" max="40" step="1" />
+          </label>
+          <label class="field lab-rect-only">
+            <span>Rows</span>
+            <input type="number" data-lab="rows" min="3" max="40" step="1" />
+          </label>
+          <label class="field field-span lab-circle-only">
+            <span>Rings</span>
+            <input type="number" data-lab="rings" min="2" max="20" step="1" />
+          </label>
+          <div class="field field-span">
+            <span>Style</span>
+            <div class="segmented" id="labStyleSeg">
+              <button type="button" data-v="winding" class="on" title="Long, snaking corridors">Winding</button>
+              <button type="button" data-v="branchy" title="Many short dead ends">Branchy</button>
+            </div>
+          </div>
+          <label class="field" title="Holes beside the solution path — miss the turn and the marble drops">
+            <span>Trap holes</span>
+            <input type="number" data-lab="holes" min="0" max="60" step="1" />
+          </label>
+          <label class="field" title="Share of dead ends opened into loops">
+            <span>Loops <em class="mono">%</em></span>
+            <input type="number" data-lab="loops" min="0" max="60" step="5" />
+          </label>
+          <label class="field">
+            <span>Marble Ø <em class="mono">mm</em></span>
+            <input type="number" data-lab="marbleD" min="4" max="30" step="0.5" />
+          </label>
+          <label class="field">
+            <span>Wall height <em class="mono">mm</em></span>
+            <input type="number" data-lab="wallH" min="3" max="60" step="0.5" />
+          </label>
+          <label class="field">
+            <span>Wall thick <em class="mono">mm</em></span>
+            <input type="number" data-lab="wallT" min="1.2" max="8" step="0.1" />
+          </label>
+          <label class="field">
+            <span>Floor <em class="mono">mm</em></span>
+            <input type="number" data-lab="floorT" min="1.6" max="12" step="0.5" />
+          </label>
+          <label class="field field-span">
+            <span>Seed</span>
+            <input type="number" data-lab="seed" min="0" step="1" />
+          </label>
+          <div class="field field-span field-hint mono" id="labHint"></div>
+        </div>
+      </div>
+
+      <div class="hint-block tile-only">
         <div class="hint"><kbd>click</kbd> place piece</div>
         <div class="hint"><kbd>click again</kbd> rotate 90°</div>
         <div class="hint"><kbd>right-click</kbd> erase</div>
         <div class="hint"><kbd>R</kbd> rotate · <kbd>0–9</kbd> pick</div>
+        <div class="hint"><kbd>[</kbd> <kbd>]</kbd> level · <kbd>shift-click</kbd> set level</div>
       </div>
     </aside>
 
@@ -96,14 +166,27 @@
     <section class="panel stage">
       <div class="stage-view" id="editorView">
         <div class="stage-toolbar">
-          <button class="btn btn-ghost" id="sampleBtn">◇ Load sample</button>
-          <button class="btn btn-ghost" id="clearBtn">Clear board</button>
+          <button class="btn btn-ghost lab-only" id="labNewBtn">🎲 New maze</button>
+          <button class="btn btn-ghost lab-only" id="labSolveBtn" aria-pressed="false">Show solution</button>
+          <button class="btn btn-ghost tile-only" id="sampleBtn">◇ Load sample</button>
+          <button class="btn btn-ghost tile-only" id="clearBtn">Clear board</button>
+          <div class="level-picker tile-only" title="Height level for new pieces · [ and ] to change · shift-click a tile to give it this level">
+            <span class="level-cap mono">LEVEL</span>
+            <div class="segmented" id="levelSeg">
+              <button type="button" data-level="0" class="on">0</button>
+              <button type="button" data-level="1">1</button>
+              <button type="button" data-level="2">2</button>
+              <button type="button" data-level="3">3</button>
+              <button type="button" data-level="4">4</button>
+            </div>
+          </div>
           <span class="issues-badge mono" id="issuesBadge" hidden></span>
         </div>
         <div class="canvas-scroll">
-          <canvas id="editorCanvas"></canvas>
+          <canvas id="editorCanvas" class="tile-only"></canvas>
+          <canvas id="labCanvas" class="lab-only"></canvas>
         </div>
-        <div class="xsection-bar">
+        <div class="xsection-bar tile-only">
           <span class="xsection-cap mono">SIDE VIEW</span>
           <canvas id="xsectionCanvas"></canvas>
         </div>
@@ -143,7 +226,7 @@
         <button type="button" class="color-slot" id="slotGroove">
           <span class="slot-chip" id="chipGroove"></span>
           <span class="slot-meta">
-            <span class="slot-role">Grooves</span>
+            <span class="slot-role" id="roleGroove">Grooves</span>
             <span class="slot-name mono" id="nameGroove">Beige</span>
           </span>
           <span class="slot-caret">▾</span>
@@ -151,6 +234,7 @@
       </div>
       <div class="slot-note mono">Bambu Lab PLA colours · named in the 3MF</div>
 
+      <div class="tile-only">
       <div class="panel-title fab-title">Fabrication</div>
 
       <div class="field-grid">
@@ -186,13 +270,30 @@
           <span>Base height <em class="mono">mm</em></span>
           <input type="number" id="baseInput" min="6" max="40" step="1" value="14" />
         </label>
+        <label class="field">
+          <span>Level step <em class="mono">mm</em></span>
+          <input type="number" id="levelInput" min="4" max="20" step="0.5" value="8" />
+        </label>
+        <div class="field field-hint mono" id="levelNote"></div>
         <div class="field field-span">
           <span>Handle</span>
           <div class="segmented" id="handleSeg">
             <button type="button" data-mode="none" class="on">None</button>
-            <button type="button" data-mode="grips">Side grips</button>
+            <button type="button" data-mode="grips">Grips</button>
             <button type="button" data-mode="paddle">Paddle</button>
+            <button type="button" data-mode="custom">Custom</button>
           </div>
+        </div>
+        <div class="field field-span" id="shapeField" hidden>
+          <span>Handle shape</span>
+          <div class="segmented" id="shapeSeg">
+            <button type="button" data-shape="rounded" class="on" title="Rounded rectangle">Round</button>
+            <button type="button" data-shape="bar" title="Plain bar">Bar</button>
+            <button type="button" data-shape="tab" title="One side rounded">Tab</button>
+            <button type="button" data-shape="cyl" title="Cylinder knob">Cyl</button>
+            <button type="button" data-shape="sphere" title="Sphere knob">Ball</button>
+          </div>
+          <div class="shape-hint">Click the ⊕ markers around the board to add or remove handles.</div>
         </div>
         <div class="field field-span">
           <span>Edges</span>
@@ -201,6 +302,8 @@
             <button type="button" data-edge="round">Rounded</button>
           </div>
         </div>
+      </div>
+
       </div>
 
       <div class="board-readout">

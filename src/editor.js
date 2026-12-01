@@ -1,5 +1,5 @@
-import { TILE_TYPES, DIRS, connsOf, drawTile, THEME, CHANNEL_RATIO } from './tiles.js';
-import { computeHandles, convexCorners, GRIP, PADDLE } from './handles.js';
+import { TILE_TYPES, DIRS, connsOf, drawTile, THEME, CHANNEL_RATIO, MAX_LEVEL, edgeLevel, sideTop } from './tiles.js';
+import { computeHandles, convexCorners, boundaryEdges, GRIP, PADDLE, CUSTOM } from './handles.js';
 
 const CELL_PX = 80;
 const PAD = 64;
@@ -10,13 +10,17 @@ export class Editor {
     this.ctx = canvas.getContext('2d');
     this.cols = 6;
     this.rows = 6;
-    this.cells = new Map(); // "c,r" -> { type, rot, seq }
+    this.cells = new Map(); // "c,r" -> { type, rot, seq, level }
     this.selected = 'straight';
+    this.paintLevel = 0; // level given to newly placed pieces
+    this.rise = 2;       // bridge / tunnel roof height in levels (from params)
     this.rot = 0;
     this.hover = null;
     this.seqCounter = 0;
     this.cellMM = 32;
     this.handleMode = 'none';
+    this.handleShape = 'rounded';
+    this.customHandles = []; // [{ shape, c, r, d }]
     this.roundEdges = false;
     this.padL = PAD;
     this.padT = PAD;
@@ -43,6 +47,12 @@ export class Editor {
 
   setCellMM(mm) { this.cellMM = mm; this.render(); }
 
+  setRise(rise) {
+    if (rise === this.rise) return;
+    this.rise = rise;
+    this.render();
+  }
+
   setHandleMode(mode) {
     this.handleMode = mode;
     this.resize();
@@ -58,10 +68,11 @@ export class Editor {
     const k = CELL_PX / this.cellMM; // px per mm
     const gripPad = this.handleMode === 'grips' ? Math.ceil(GRIP.ext * k) + 10 : 0;
     const paddlePad = this.handleMode === 'paddle' ? Math.ceil(PADDLE.len * k) + 10 : 0;
-    this.padL = PAD + gripPad;
-    this.padT = PAD;
-    const padR = PAD + gripPad;
-    const padB = PAD + paddlePad;
+    const customPad = this.handleMode === 'custom' ? Math.ceil(CUSTOM.ext * k) + 12 : 0;
+    this.padL = PAD + Math.max(gripPad, customPad);
+    this.padT = PAD + customPad;
+    const padR = PAD + Math.max(gripPad, customPad);
+    const padB = PAD + Math.max(paddlePad, customPad);
     const w = this.cols * CELL_PX + this.padL + padR;
     const h = this.rows * CELL_PX + this.padT + padB;
     this.canvas.width = w * dpr;
@@ -89,19 +100,52 @@ export class Editor {
     if (String(prev) !== String(cell)) this.render();
   }
 
+  // centre of a boundary-edge marker in board px, offset outward from the wall
+  edgeMarker(edge) {
+    const [ox, oz] = DIRS[edge.d];
+    return {
+      x: (edge.c + 0.5 + ox * 0.5) * CELL_PX + ox * 16,
+      y: (edge.r + 0.5 + oz * 0.5) * CELL_PX + oz * 16,
+    };
+  }
+
+  markerAt(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    const px = e.clientX - rect.left - this.padL;
+    const py = e.clientY - rect.top - this.padT;
+    for (const edge of boundaryEdges(this.cells)) {
+      const m = this.edgeMarker(edge);
+      if (Math.hypot(px - m.x, py - m.y) <= 14) return edge;
+    }
+    return null;
+  }
+
   onClick(e) {
+    if (this.handleMode === 'custom') {
+      const hit = this.markerAt(e);
+      if (hit) {
+        const idx = this.customHandles.findIndex((h) => h.c === hit.c && h.r === hit.r && h.d === hit.d);
+        if (idx >= 0) this.customHandles.splice(idx, 1);
+        else this.customHandles.push({ shape: this.handleShape, c: hit.c, r: hit.r, d: hit.d });
+        this.changed();
+        return;
+      }
+    }
     const cell = this.cellAt(e);
     if (!cell) return;
     const k = this.key(cell[0], cell[1]);
-    if (this.selected === 'eraser') {
+    const existing = this.cells.get(k);
+    if (e.shiftKey) {
+      if (!existing) return;
+      existing.level = this.paintLevel; // shift-click → repaint level only
+    } else if (this.selected === 'eraser') {
       this.cells.delete(k);
+    } else if (existing && existing.type === this.selected) {
+      // click again → take the current level, or rotate if it already has it
+      if ((existing.level || 0) !== this.paintLevel) existing.level = this.paintLevel;
+      else existing.rot = (existing.rot + 1) % 4;
     } else {
-      const existing = this.cells.get(k);
-      if (existing && existing.type === this.selected) {
-        existing.rot = (existing.rot + 1) % 4; // click again → rotate
-      } else {
-        this.cells.set(k, { type: this.selected, rot: this.rot, seq: this.seqCounter++ });
-      }
+      this.cells.set(k, { type: this.selected, rot: this.rot, seq: this.seqCounter++, level: this.paintLevel });
     }
     this.changed();
   }
@@ -129,19 +173,27 @@ export class Editor {
     this.rows = rows;
     this.cells.clear();
     this.seqCounter = 0;
-    for (const [c, r, type, rot] of tiles) {
-      this.cells.set(this.key(c, r), { type, rot, seq: this.seqCounter++ });
+    for (const [c, r, type, rot, level] of tiles) {
+      if (!TILE_TYPES[type]) continue;
+      const lv = Math.max(0, Math.min(MAX_LEVEL, Math.round(+level || 0)));
+      this.cells.set(this.key(c, r), { type, rot, seq: this.seqCounter++, level: lv });
     }
     this.resize();
     this.changed();
   }
 
   changed() {
+    // drop custom handles whose wall no longer exists (tile erased / covered)
+    this.customHandles = this.customHandles.filter((h) =>
+      this.cells.has(this.key(h.c, h.r)) &&
+      !this.cells.has(this.key(h.c + DIRS[h.d][0], h.r + DIRS[h.d][1]))
+    );
     this.render();
     this.onChange();
   }
 
-  // openings that face an occupied neighbor with no matching opening
+  // openings that face an occupied neighbor with no matching opening, or
+  // whose path meets the neighbour at a different height level
   mismatches() {
     const out = [];
     for (const [k, cell] of this.cells) {
@@ -152,7 +204,10 @@ export class Editor {
         const nc = c + DIRS[d][0];
         const nr = r + DIRS[d][1];
         const nb = this.cells.get(this.key(nc, nr));
-        if (nb && !connsOf(nb.type, nb.rot)[(d + 2) % 4]) out.push([c, r, d]);
+        const od = (d + 2) % 4;
+        if (nb && (!connsOf(nb.type, nb.rot)[od] || edgeLevel(cell, d, this.rise) !== edgeLevel(nb, od, this.rise))) {
+          out.push([c, r, d]);
+        }
       }
     }
     return out;
@@ -194,12 +249,19 @@ export class Editor {
       drawTile(ctx, cell.type, cell.rot, c * CELL_PX, r * CELL_PX, CELL_PX, { label });
     }
 
+    this.drawElevation(ctx);
+
     // white grid lines over occupied tiles
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
     ctx.lineWidth = 1.5;
     for (const k of this.cells.keys()) {
       const [c, r] = k.split(',').map(Number);
       ctx.strokeRect(c * CELL_PX, r * CELL_PX, CELL_PX, CELL_PX);
+    }
+
+    for (const [k, cell] of this.cells) {
+      const [c, r] = k.split(',').map(Number);
+      this.drawLevelBadge(ctx, cell, c, r);
     }
 
     // rounded silhouette corners: punch out the wedge between corner and arc
@@ -251,6 +313,9 @@ export class Editor {
       ctx.stroke();
     }
 
+    // custom handle outlines + edge toggles (over the tiles)
+    if (this.handleMode === 'custom') this.drawCustomHandles(ctx);
+
     // hover ghost
     if (this.hover) {
       const [c, r] = this.hover;
@@ -264,6 +329,7 @@ export class Editor {
         ctx.setLineDash([]);
       } else if (!this.cells.has(this.key(c, r))) {
         drawTile(ctx, this.selected, this.rot, px, py, CELL_PX, { alpha: 0.55 });
+        this.drawLevelBadge(ctx, { type: this.selected, rot: this.rot, level: this.paintLevel }, c, r);
         ctx.strokeStyle = 'rgba(31, 58, 46, 0.55)';
         ctx.lineWidth = 2;
         ctx.setLineDash([6, 5]);
@@ -277,9 +343,155 @@ export class Editor {
     ctx.restore();
   }
 
+  // Height cues: a white wash that brightens with level (graded across
+  // ramps), and a soft shadow cast onto the lower side of every step.
+  drawElevation(ctx) {
+    const wash = (lv) => `rgba(255, 255, 255, ${Math.min(0.3, lv * 0.075)})`;
+    for (const [k, cell] of this.cells) {
+      const [c, r] = k.split(',').map(Number);
+      const t = TILE_TYPES[cell.type];
+      const lv = cell.level || 0;
+      const x = c * CELL_PX, y = r * CELL_PX;
+      if (t.ramp) {
+        const [ux, uy] = DIRS[cell.rot];
+        const mx = x + CELL_PX / 2, my = y + CELL_PX / 2;
+        const gr = ctx.createLinearGradient(
+          mx - (ux * CELL_PX) / 2, my - (uy * CELL_PX) / 2,
+          mx + (ux * CELL_PX) / 2, my + (uy * CELL_PX) / 2
+        );
+        gr.addColorStop(0, wash(lv));
+        gr.addColorStop(1, wash(lv + 1));
+        ctx.fillStyle = gr;
+      } else {
+        const top = t.bridge || t.tunnel ? lv + this.rise : lv;
+        if (top <= 0) continue;
+        ctx.fillStyle = wash(top);
+      }
+      ctx.fillRect(x, y, CELL_PX, CELL_PX);
+    }
+
+    for (const [k, cell] of this.cells) {
+      const [c, r] = k.split(',').map(Number);
+      for (let d = 0; d < 4; d++) {
+        const [dx, dy] = DIRS[d];
+        const nb = this.cells.get(this.key(c + dx, r + dy));
+        if (!nb) continue;
+        const drop = sideTop(cell, d, this.rise) - sideTop(nb, (d + 2) % 4, this.rise);
+        if (drop <= 0.01) continue;
+        const w = 5 + Math.min(3, drop) * 4;
+        const ex = (c + 0.5 + dx * 0.5) * CELL_PX; // edge midpoint
+        const ey = (r + 0.5 + dy * 0.5) * CELL_PX;
+        const gr = ctx.createLinearGradient(ex, ey, ex + dx * w, ey + dy * w);
+        gr.addColorStop(0, 'rgba(16, 26, 22, 0.32)');
+        gr.addColorStop(1, 'rgba(16, 26, 22, 0)');
+        ctx.fillStyle = gr;
+        if (dx !== 0) ctx.fillRect(Math.min(ex, ex + dx * w), r * CELL_PX, w, CELL_PX);
+        else ctx.fillRect(c * CELL_PX, Math.min(ey, ey + dy * w), CELL_PX, w);
+        // crisp lip along the top of the step
+        ctx.strokeStyle = 'rgba(16, 26, 22, 0.38)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        if (dx !== 0) { ctx.moveTo(ex, r * CELL_PX); ctx.lineTo(ex, (r + 1) * CELL_PX); }
+        else { ctx.moveTo(c * CELL_PX, ey); ctx.lineTo((c + 1) * CELL_PX, ey); }
+        ctx.stroke();
+      }
+    }
+  }
+
+  // small level tag in the tile's top-right corner
+  drawLevelBadge(ctx, cell, c, r) {
+    const t = TILE_TYPES[cell.type];
+    const lv = cell.level || 0;
+    const text = t.ramp ? `${lv}→${lv + 1}`
+      : t.bridge || t.tunnel ? `${lv}/${lv + this.rise}`
+      : lv > 0 ? `L${lv}` : '';
+    if (!text) return;
+    ctx.save();
+    ctx.font = '700 10px "Fragment Mono", monospace';
+    const w = ctx.measureText(text).width + 8;
+    const x = (c + 1) * CELL_PX - w - 4;
+    const y = r * CELL_PX + 4;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, 15, 5);
+    ctx.fill();
+    ctx.fillStyle = THEME.labelBase;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + w / 2, y + 8);
+    ctx.restore();
+  }
+
+  // custom mode: dashed shape outlines on placed edges + ⊕ toggles on the rest
+  drawCustomHandles(ctx) {
+    const k = CELL_PX / this.cellMM;
+    const placed = new Map(this.customHandles.map((h) => [`${h.c},${h.r},${h.d}`, h]));
+
+    for (const edge of boundaryEdges(this.cells)) {
+      const h = placed.get(`${edge.c},${edge.r},${edge.d}`);
+      const [ox, oz] = DIRS[edge.d];
+      const ex = (edge.c + 0.5 + ox * 0.5) * CELL_PX;
+      const ey = (edge.r + 0.5 + oz * 0.5) * CELL_PX;
+
+      if (h) {
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(Math.atan2(oz, ox)); // local +x = outward
+        ctx.fillStyle = `rgba(${THEME.base.join(', ')}, 0.10)`;
+        ctx.strokeStyle = THEME.labelBase;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        const extPx = CUSTOM.ext * k;
+        const half = (this.cellMM * CUSTOM.spanRatio / 2) * k;
+        if (h.shape === 'cyl' || h.shape === 'sphere') {
+          const R = (h.shape === 'cyl'
+            ? Math.min(CUSTOM.cylR, this.cellMM * 0.42)
+            : Math.min(CUSTOM.sphereR, this.cellMM * 0.45)) * k;
+          ctx.arc(R * (h.shape === 'cyl' ? 0.7 : 0.6), 0, R, 0, Math.PI * 2);
+        } else if (h.shape === 'tab') {
+          ctx.moveTo(0, -half);
+          ctx.lineTo(extPx - half, -half);
+          ctx.arc(extPx - half, 0, half, -Math.PI / 2, Math.PI / 2);
+          ctx.lineTo(0, half);
+          ctx.closePath();
+        } else {
+          ctx.roundRect(0, -half, extPx, half * 2, h.shape === 'bar' ? 2 : CUSTOM.cornerR * k);
+        }
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // toggle marker (⊕ to add, − to remove)
+      const mx = ex + ox * 16;
+      const my = ey + oz * 16;
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(mx, my, 9, 0, Math.PI * 2);
+      ctx.fillStyle = h ? THEME.labelBase : '#fff';
+      ctx.fill();
+      ctx.strokeStyle = THEME.labelBase;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.strokeStyle = h ? '#fff' : THEME.labelBase;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(mx - 4, my);
+      ctx.lineTo(mx + 4, my);
+      if (!h) {
+        ctx.moveTo(mx, my - 4);
+        ctx.lineTo(mx, my + 4);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   // dashed preview of grip/paddle slabs (drawn under the tiles)
   drawHandles(ctx) {
-    if (this.handleMode === 'none') return;
+    if (this.handleMode === 'none' || this.handleMode === 'custom') return;
     const k = CELL_PX / this.cellMM;
     const rects = [];
     for (const p of computeHandles(this.cells, this.handleMode, this.cellMM)) {

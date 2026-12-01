@@ -1,8 +1,9 @@
-import { TILE_TYPES, TILE_ORDER, drawTile, rotForConns, setTileTheme } from './tiles.js';
+import { TILE_TYPES, TILE_ORDER, drawTile, rotForConns, setTileTheme, bridgeRise, MAX_LEVEL } from './tiles.js';
 import { FILAMENT_LINES, findFilament, hexToRgb, hexToNum } from './filaments.js';
 import { computeHandles } from './handles.js';
 import { Editor } from './editor.js';
 import { buildMazeMesh } from './mesh.js';
+import { LAB_DEFAULTS, normalizeLab, buildLabyrinth, buildLabyrinthMesh, drawLabyrinth } from './labyrinth.js';
 import { Viewer } from './viewer.js';
 import { export3MF } from './export3mf.js';
 import { drawXSection } from './xsection.js';
@@ -22,7 +23,7 @@ const paletteEl = $('palette');
 const paletteButtons = new Map();
 
 // preview rotations chosen to read well at a glance
-const PREVIEW_ROT = { start: 1, straight: 1, curve: 1, tee: 1, cross: 0, basin: 1, roundabout: 0, deadend: 1, trap: 1, filler: 0 };
+const PREVIEW_ROT = { start: 1, straight: 1, curve: 1, tee: 1, cross: 0, ramp: 1, bridge: 0, tunnel: 1, basin: 1, roundabout: 0, deadend: 1, trap: 1, filler: 0 };
 
 const previewCtxs = []; // [{ ctx, type }] so thumbnails can be recoloured
 
@@ -30,7 +31,7 @@ for (const type of TILE_ORDER) {
   const t = TILE_TYPES[type];
   const btn = document.createElement('button');
   btn.className = 'piece-btn';
-  btn.innerHTML = `<span class="piece-key">${t.key}</span><canvas width="116" height="116"></canvas><span class="piece-name">${t.name}</span>`;
+  btn.innerHTML = `<span class="piece-key">${t.key.toUpperCase()}</span><canvas width="116" height="116"></canvas><span class="piece-name">${t.name}</span>`;
   const cv = btn.querySelector('canvas');
   const cctx = cv.getContext('2d');
   cctx.scale(2, 2);
@@ -80,19 +81,34 @@ selectPiece('straight');
 
 // ── keyboard ──
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target.tagName === 'INPUT' || mode === 'lab') return;
   const k = e.key.toLowerCase();
   if (k === 'r') { editor.rotateSelection(); return; }
   if (k === 'e') { selectPiece('eraser'); return; }
+  if (k === '[' || k === ']') { setPaintLevel(editor.paintLevel + (k === ']' ? 1 : -1)); return; }
   for (const type of TILE_ORDER) {
     if (TILE_TYPES[type].key === k) { selectPiece(type); return; }
   }
 });
 
+// ── paint level ──
+const levelSeg = $('levelSeg');
+levelSeg.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-level]');
+  if (b) setPaintLevel(+b.dataset.level);
+});
+
+function setPaintLevel(lv) {
+  editor.paintLevel = Math.max(0, Math.min(MAX_LEVEL, lv));
+  for (const b of levelSeg.children) b.classList.toggle('on', +b.dataset.level === editor.paintLevel);
+  editor.render();
+}
+
 // ── settings ──
 const inputs = {
   cols: $('colsInput'), rows: $('rowsInput'), cell: $('cellInput'),
   marble: $('marbleInput'), depth: $('depthInput'), base: $('baseInput'),
+  level: $('levelInput'),
 };
 
 let handleMode = 'none';
@@ -108,8 +124,17 @@ handleSeg.addEventListener('click', (e) => {
 function setHandleMode(mode) {
   handleMode = mode;
   for (const b of handleSeg.children) b.classList.toggle('on', b.dataset.mode === mode);
+  $('shapeField').hidden = mode !== 'custom';
   editor.setHandleMode(mode);
 }
+
+const shapeSeg = $('shapeSeg');
+shapeSeg.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-shape]');
+  if (!b) return;
+  editor.handleShape = b.dataset.shape;
+  for (const s of shapeSeg.children) s.classList.toggle('on', s === b);
+});
 
 let roundEdges = false;
 const edgeSeg = $('edgeSeg');
@@ -133,22 +158,34 @@ function readParams() {
     marbleD: +inputs.marble.value || 12,
     grooveDepth: +inputs.depth.value || 7.5,
     baseH: +inputs.base.value || 14,
+    levelMM: +inputs.level.value || 8,
     handleMode,
+    customHandles: editor.customHandles.map((h) => ({ ...h })),
     roundEdges,
   };
 }
 
 function refreshReadout() {
   const p = readParams();
-  $('boardDims').textContent = `${editor.cols * p.cellMM} × ${editor.rows * p.cellMM} mm`;
+  const rise = bridgeRise(p.marbleD, p.levelMM);
+  // tallest point: highest tile top (bridge / tunnel roofs, ramp high ends)
+  let top = 0;
+  for (const cell of editor.cells.values()) {
+    const t = TILE_TYPES[cell.type];
+    top = Math.max(top, (cell.level || 0) + (t.bridge || t.tunnel ? rise : t.ramp ? 1 : 0));
+  }
+  $('boardDims').textContent =
+    `${editor.cols * p.cellMM} × ${editor.rows * p.cellMM} × ${+(p.baseH + top * p.levelMM).toFixed(1)} mm`;
+  $('levelNote').textContent = `bridges & tunnels rise ${rise} levels`;
+  editor.setRise(rise);
   editor.setCellMM(p.cellMM);
   refreshXSection();
 }
 
 inputs.cols.addEventListener('change', () => editor.setGrid(clampInt(inputs.cols, 2, 12), editor.rows));
 inputs.rows.addEventListener('change', () => editor.setGrid(editor.cols, clampInt(inputs.rows, 2, 12)));
-for (const key of ['cell', 'marble', 'depth', 'base']) {
-  inputs[key].addEventListener('change', () => { refreshReadout(); save(); });
+for (const key of ['cell', 'marble', 'depth', 'base', 'level']) {
+  inputs[key].addEventListener('change', onEditorChange);
 }
 
 function clampInt(input, lo, hi) {
@@ -164,6 +201,7 @@ const genNote = $('genNote');
 const issuesBadge = $('issuesBadge');
 
 function onEditorChange() {
+  refreshReadout(); // first: sets the bridge rise the level checks use
   const count = editor.cells.size;
   const issues = editor.mismatches().length;
   generateBtn.disabled = count === 0;
@@ -172,7 +210,10 @@ function onEditorChange() {
     : issues > 0
       ? `${count} pieces · ${issues} blocked opening${issues > 1 ? 's' : ''} (red ticks)`
       : `${count} pieces · all openings match`;
-  if (count > 0 && handleMode !== 'none') {
+  if (count > 0 && handleMode === 'custom') {
+    const n = editor.customHandles.length;
+    note += n ? ` · ${n} handle${n > 1 ? 's' : ''}` : ' · click a ⊕ marker to add a handle';
+  } else if (count > 0 && handleMode !== 'none') {
     const got = computeHandles(editor.cells, handleMode, +inputs.cell.value || 32).length;
     const want = handleMode === 'grips' ? 2 : 1;
     if (got < want) note += ` · ${want - got === 2 ? 'grips need' : 'handle needs'} a closed outer wall`;
@@ -182,7 +223,7 @@ function onEditorChange() {
   issuesBadge.textContent = `⚠ ${issues} blocked opening${issues > 1 ? 's' : ''}`;
   inputs.cols.value = editor.cols;
   inputs.rows.value = editor.rows;
-  refreshReadout();
+  if (mode === 'lab') updateLabNote();
   save();
 }
 
@@ -210,14 +251,19 @@ function route() {
 window.addEventListener('hashchange', route);
 
 generateBtn.addEventListener('click', () => {
+  if (mode === 'lab') { generateLab(); return; }
   const params = readParams();
-  const { geometry, marble, handles } = buildMazeMesh(editor.cells, params);
-  viewer.show(geometry, marble, params);
+  const { geometry, marble, handles, stats } = buildMazeMesh(editor.cells, params);
+  viewer.show(geometry, marble);
   showView('viewer');
-  const tris = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
-  const handleNote = handles ? ` · ${handleMode === 'grips' ? `${handles} side grip${handles > 1 ? 's' : ''}` : 'paddle handle'}` : '';
+  const tris = geometry.index.count / 3;
+  const handleNote = handles
+    ? ` · ${handleMode === 'grips' ? `${handles} side grip${handles > 1 ? 's' : ''}`
+        : handleMode === 'custom' ? `${handles} custom handle${handles > 1 ? 's' : ''}`
+        : 'paddle handle'}`
+    : '';
   $('viewerInfo').textContent =
-    `${editor.cols * params.cellMM} × ${editor.rows * params.cellMM} mm board · marble Ø ${params.marbleD} mm${handleNote} · ${tris.toLocaleString()} triangles · drag to orbit`;
+    `${editor.cols * params.cellMM} × ${editor.rows * params.cellMM} × ${stats.height.toFixed(1)} mm · marble Ø ${params.marbleD} mm${handleNote} · ${tris.toLocaleString()} triangles · drag to orbit`;
   viewer.fit();
 });
 
@@ -234,12 +280,12 @@ function gated(fn) {
 $('exportBtn').addEventListener('click', gated(() => viewer.exportSTL('maze-foundry.stl')));
 
 $('export3mfBtn').addEventListener('click', gated(() => {
-  if (!viewer.mazeMesh) return;
+  if (!viewer.exportGeometry) return;
   const mats = [{ name: `${bodyFil.name} (Bambu ${bodyFil.line})`, hex: bodyFil.hex }];
   if (colorMode === 'double') {
     mats.push({ name: `${grooveFil.name} (Bambu ${grooveFil.line})`, hex: grooveFil.hex });
   }
-  const blob = export3MF(viewer.mazeMesh.geometry, mats);
+  const blob = export3MF(viewer.exportGeometry, mats);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'maze-foundry.3mf';
@@ -342,11 +388,16 @@ colorModeSeg.addEventListener('click', (e) => {
   applyColors();
 });
 
-function setColorMode(mode) {
-  colorMode = mode;
-  for (const b of colorModeSeg.children) b.classList.toggle('on', b.dataset.cmode === mode);
-  $('slotGroove').hidden = mode === 'single';
-  $('roleBody').textContent = mode === 'single' ? 'Colour' : 'Top / body';
+function setColorMode(cmode) {
+  colorMode = cmode;
+  for (const b of colorModeSeg.children) b.classList.toggle('on', b.dataset.cmode === cmode);
+  $('slotGroove').hidden = cmode === 'single';
+  refreshSlotRoles();
+}
+
+function refreshSlotRoles() {
+  $('roleBody').textContent = colorMode === 'single' ? 'Colour' : mode === 'lab' ? 'Walls' : 'Top / body';
+  $('roleGroove').textContent = mode === 'lab' ? 'Floor' : 'Grooves';
 }
 
 function applyColors() {
@@ -379,6 +430,7 @@ function applyColors() {
   $('nameGroove').textContent = grooveFil.name;
 
   refreshXSection();
+  drawLabPreview();
   save();
 }
 
@@ -468,31 +520,55 @@ $('resetBtn').addEventListener('click', () => {
   location.reload();
 });
 
-// ── sample maze (echoes the reference sheet: start → junctions → trap → end) ──
+// ── sample maze: a multi-level showcase ──
+// Start 1 (bottom left) climbs two ramps onto a bridge, crossing over the
+// north–south path in its tunnel, then ramps down to the finish (start 2).
+// Terraced fillers, a trap and a hidden tunnel to a dead end fill the rest.
+// Entries: [col, row, type, openings | uphill dir | rot, level]
 const S = (dirs) => new Set(dirs.map((d) => DIR_NAME[d]));
 const SAMPLE = [
-  [0, 0, 'start', ['E']],
-  [1, 0, 'straight', ['E', 'W']],
-  [2, 0, 'basin', ['E', 'W']],
-  [3, 0, 'curve', ['W', 'S']],
-  [0, 1, 'filler', []],
-  [0, 2, 'filler', []],
-  [1, 1, 'curve', ['E', 'S']],
-  [2, 1, 'tee', ['E', 'S', 'W']],
-  [3, 1, 'roundabout', ['N', 'E', 'S', 'W']],
-  [4, 1, 'curve', ['W', 'S']],
-  [1, 2, 'straight', ['N', 'S']],
-  [2, 2, 'deadend', ['N']],
-  [3, 2, 'trap', ['N']],
-  [4, 2, 'straight', ['N', 'S']],
-  [0, 3, 'start', ['E']],
-  [1, 3, 'tee', ['N', 'E', 'W']],
-  [2, 3, 'straight', ['E', 'W']],
-  [3, 3, 'straight', ['E', 'W']],
-  [4, 3, 'curve', ['N', 'W']],
-].map(([c, r, type, dirs]) => [c, r, type, rotForConns(type, S(dirs))]);
+  [0, 4, 'start', ['N'], 0],
+  [0, 0, 'curve', ['E', 'S'], 0],
+  [1, 0, 'straight', ['E', 'W'], 0],
+  [2, 0, 'straight', ['E', 'W'], 0],
+  [3, 0, 'tee', ['E', 'S', 'W'], 0],
+  [4, 0, 'straight', ['E', 'W'], 0],
+  [5, 0, 'straight', ['E', 'W'], 0],
+  [6, 0, 'curve', ['W', 'S'], 0],
+  [0, 1, 'straight', ['N', 'S'], 0],
+  [1, 1, 'filler', [], 1],
+  [2, 1, 'filler', [], 2],
+  [3, 1, 'straight', ['N', 'S'], 0],
+  [4, 1, 'filler', [], 2],
+  [5, 1, 'filler', [], 1],
+  [6, 1, 'trap', ['N'], 0],
+  [0, 2, 'tee', ['N', 'E', 'S'], 0],
+  [1, 2, 'ramp', 'E', 0],
+  [2, 2, 'ramp', 'E', 1],
+  [3, 2, 'bridge', 0, 0],
+  [4, 2, 'ramp', 'W', 1],
+  [5, 2, 'ramp', 'W', 0],
+  [6, 2, 'start', ['W'], 0],
+  [0, 3, 'straight', ['N', 'S'], 0],
+  [1, 3, 'filler', [], 1],
+  [2, 3, 'filler', [], 1],
+  [3, 3, 'straight', ['N', 'S'], 0],
+  [4, 3, 'filler', [], 1],
+  [5, 3, 'filler', [], 0],
+  [6, 3, 'filler', [], 0],
+  [1, 4, 'filler', [], 0],
+  [2, 4, 'filler', [], 0],
+  [3, 4, 'curve', ['N', 'E'], 0],
+  [4, 4, 'tunnel', ['E', 'W'], 0],
+  [5, 4, 'deadend', ['W'], 0],
+  [6, 4, 'filler', [], 0],
+].map(([c, r, type, o, lv]) => [
+  c, r, type,
+  typeof o === 'number' ? o : typeof o === 'string' ? DIR_NAME[o] : rotForConns(type, S(o)),
+  lv,
+]);
 
-$('sampleBtn').addEventListener('click', () => editor.load(5, 4, SAMPLE));
+$('sampleBtn').addEventListener('click', () => editor.load(7, 5, SAMPLE));
 $('clearBtn').addEventListener('click', () => editor.clear());
 
 // ── design (de)serialisation ──
@@ -501,9 +577,14 @@ function currentDesign() {
   return {
     cols: editor.cols,
     rows: editor.rows,
-    tiles: [...editor.cells.entries()].map(([k, v]) => [...k.split(',').map(Number), v.type, v.rot]),
+    tiles: [...editor.cells.entries()].map(([k, v]) => [...k.split(',').map(Number), v.type, v.rot, v.level || 0]),
     params: readParams(),
     colors: { body: bodyFil.name, groove: grooveFil.name, mode: colorMode },
+    mode,
+    lab: { ...lab },
+    sizeLabel: mode === 'lab' && labModel
+      ? `${Math.round(labModel.size.w)}×${Math.round(labModel.size.d)}mm`
+      : `${editor.cols * readParams().cellMM}×${editor.rows * readParams().cellMM}mm`,
   };
 }
 
@@ -514,20 +595,35 @@ function applyDesign(data) {
   if (p.marbleD) inputs.marble.value = p.marbleD;
   if (p.grooveDepth) inputs.depth.value = p.grooveDepth;
   if (p.baseH) inputs.base.value = p.baseH;
+  if (p.levelMM) inputs.level.value = p.levelMM;
   if (data.colors) {
     bodyFil = findFilament(data.colors.body);
     grooveFil = findFilament(data.colors.groove);
     if (['single', 'double'].includes(data.colors.mode)) setColorMode(data.colors.mode);
   }
-  if (['none', 'grips', 'paddle'].includes(p.handleMode)) setHandleMode(p.handleMode);
+  if (['none', 'grips', 'paddle', 'custom'].includes(p.handleMode)) setHandleMode(p.handleMode);
   if (typeof p.roundEdges === 'boolean') setRoundEdges(p.roundEdges);
+  editor.customHandles = Array.isArray(p.customHandles)
+    ? p.customHandles.filter((h) => h && h.shape && Number.isInteger(h.c) && Number.isInteger(h.r) && h.d >= 0 && h.d <= 3)
+    : [];
   editor.load(data.cols || 5, data.rows || 4, data.tiles);
+  if (data.lab) lab = normalizeLab({ ...LAB_DEFAULTS, ...data.lab });
+  setMode(data.mode === 'lab' ? 'lab' : 'tiles');
   applyColors();
   return true;
 }
 
 // small 2D board snapshot for library cards
 function renderThumbnail() {
+  if (mode === 'lab' && labModel) {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 280;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#f4f1e9';
+    ctx.fillRect(0, 0, 280, 280);
+    drawLabyrinth(ctx, labModel, { x: 8, y: 8, w: 264, h: 264 });
+    return cv.toDataURL('image/jpeg', 0.82);
+  }
   const S = Math.max(14, Math.floor(280 / Math.max(editor.cols, editor.rows)));
   const cv = document.createElement('canvas');
   cv.width = editor.cols * S;
@@ -540,6 +636,112 @@ function renderThumbnail() {
     drawTile(ctx, cell.type, cell.rot, c * S, r * S, S);
   }
   return cv.toDataURL('image/jpeg', 0.82);
+}
+
+// ── labyrinth mode ──
+// A generated maze with thin, tall walls (square or circular). Settings live
+// in `lab`; the generated model is rebuilt whenever they change.
+let mode = 'tiles';
+let lab = { ...LAB_DEFAULTS };
+let labModel = null;
+let showSolution = false;
+const labCanvas = $('labCanvas');
+const labInputs = [...document.querySelectorAll('[data-lab]')];
+
+$('modeSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-mode]');
+  if (b) { setMode(b.dataset.mode); save(); }
+});
+
+function setMode(m) {
+  mode = m === 'lab' ? 'lab' : 'tiles';
+  document.body.classList.toggle('mode-lab', mode === 'lab');
+  for (const b of $('modeSeg').children) b.classList.toggle('on', b.dataset.mode === mode);
+  refreshSlotRoles();
+  showView('editor');
+  if (mode === 'lab') regenLab();
+  else onEditorChange();
+}
+
+function syncLabControls() {
+  for (const el of labInputs) el.value = lab[el.dataset.lab];
+  for (const b of $('labShapeSeg').children) b.classList.toggle('on', b.dataset.v === lab.shape);
+  for (const b of $('labStyleSeg').children) b.classList.toggle('on', b.dataset.v === lab.style);
+  document.body.classList.toggle('lab-circle', lab.shape === 'circle');
+}
+
+function regenLab() {
+  lab = normalizeLab(lab);
+  syncLabControls();
+  labModel = buildLabyrinth(lab);
+  drawLabPreview();
+  updateLabNote();
+  save();
+}
+
+function drawLabPreview() {
+  if (mode !== 'lab' || !labModel) return;
+  const box = labCanvas.parentElement.getBoundingClientRect();
+  const size = Math.max(300, Math.min(box.width, box.height) - 24);
+  const dpr = window.devicePixelRatio || 1;
+  labCanvas.width = size * dpr;
+  labCanvas.height = size * dpr;
+  labCanvas.style.width = `${size}px`;
+  labCanvas.style.height = `${size}px`;
+  const ctx = labCanvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, size, size);
+  drawLabyrinth(ctx, labModel, { x: 6, y: 6, w: size - 12, h: size - 12 }, { solution: showSolution });
+}
+window.addEventListener('resize', drawLabPreview);
+
+function updateLabNote() {
+  if (!labModel) return;
+  const m = labModel;
+  const w = Math.round(m.size.w), d = Math.round(m.size.d);
+  const h = +(lab.floorT + lab.wallH).toFixed(1);
+  $('boardDims').textContent = m.shape === 'circle' ? `Ø ${w} × ${h} mm` : `${w} × ${d} × ${h} mm`;
+  const tooBig = Math.max(w, d) > 256;
+  genNote.textContent =
+    `${m.cells} cells · route ${m.path.length} · ${m.deadEnds} dead ends · ${m.holes.size} holes` +
+    (tooBig ? ' · larger than a 256 mm bed' : '');
+  generateBtn.disabled = false;
+  issuesBadge.hidden = true;
+  $('labHint').textContent = `corridor ${m.spec.corridor.toFixed(1)} mm (marble + 2.4) · rim ${m.spec.rimT} mm`;
+}
+
+for (const el of labInputs) {
+  el.addEventListener('change', () => { lab[el.dataset.lab] = +el.value; regenLab(); });
+}
+$('labShapeSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (b) { lab.shape = b.dataset.v; regenLab(); }
+});
+$('labStyleSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (b) { lab.style = b.dataset.v; regenLab(); }
+});
+$('labNewBtn').addEventListener('click', () => {
+  lab.seed = Math.floor(Math.random() * 1e6);
+  regenLab();
+  if (!$('viewerView').hidden) generateLab();
+});
+$('labSolveBtn').addEventListener('click', (e) => {
+  showSolution = !showSolution;
+  e.currentTarget.setAttribute('aria-pressed', String(showSolution));
+  drawLabPreview();
+});
+
+function generateLab() {
+  if (!labModel) regenLab();
+  const { geometry, marble } = buildLabyrinthMesh(labModel);
+  viewer.show(geometry, marble);
+  showView('viewer');
+  const tris = geometry.index.count / 3;
+  $('viewerInfo').textContent =
+    `${$('boardDims').textContent} · marble Ø ${lab.marbleD} mm · ${labModel.holes.size} trap holes · ` +
+    `${tris.toLocaleString()} triangles · drag to orbit`;
+  viewer.fit();
 }
 
 // ── persistence ──
@@ -564,7 +766,7 @@ initLibrary({
   gotoStudio: () => { location.hash = '#/'; },
 });
 if (!restore()) {
-  editor.load(5, 4, SAMPLE);
+  editor.load(7, 5, SAMPLE);
 }
 applyColors();
 refreshIcons();
