@@ -33,6 +33,7 @@
       <button type="button" class="btn-save" id="saveCloudBtn" title="Save this maze to your account">
         <i data-lucide="cloud-upload"></i><span class="save-label">Save</span>
       </button>
+      <button type="button" class="btn-pro" id="proBtn" hidden><span id="proBtnLabel">Get Pro</span></button>
       <div class="account" id="accountArea"></div>
     </div>
   </header>
@@ -85,7 +86,7 @@
       <div class="seg-pad mode-pad">
         <div class="segmented" id="modeSeg">
           <button type="button" data-mode="lab" class="on">Labyrinth</button>
-          <button type="button" data-mode="tiles">Tile builder</button>
+          <button type="button" data-mode="tiles">Tile builder<span class="pro-badge">Pro</span></button>
         </div>
       </div>
 
@@ -107,6 +108,30 @@
               <span>Circle</span>
             </button>
           </div>
+          <div class="opt-label opt-label-sub">Custom shapes <span class="pro-badge">Pro</span></div>
+          <div class="opt-cards opt-cards-5" id="labProShapeSeg">
+            <button type="button" class="opt-card opt-card-sm" data-v="heart" title="Heart">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M20 25C9 17.5 6.5 12.5 6.5 8.8A6.3 6.3 0 0 1 20 6.6 6.3 6.3 0 0 1 33.5 8.8C33.5 12.5 31 17.5 20 25Z"/></svg>
+              <span>Heart</span>
+            </button>
+            <button type="button" class="opt-card opt-card-sm" data-v="hexagon" title="Hexagon">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M33 14 26.5 25h-13L7 14 13.500 3h13Z"/></svg>
+              <span>Hex</span>
+            </button>
+            <button type="button" class="opt-card opt-card-sm" data-v="star" title="Star">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><path d="m20 2.500 3.600 7.300 8 1.200-5.800 5.600 1.400 8L20 20.800l-7.200 3.800 1.400-8L8.400 11l8-1.200Z"/></svg>
+              <span>Star</span>
+            </button>
+            <button type="button" class="opt-card opt-card-sm" data-v="shield" title="Shield">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M9 3h22v10.500C31 19.500 26.500 23.500 20 26 13.500 23.500 9 19.500 9 13.500Z"/></svg>
+              <span>Shield</span>
+            </button>
+            <button type="button" class="opt-card opt-card-sm" data-v="custom" title="Upload your own SVG outline or logo">
+              <svg viewBox="0 0 40 28" aria-hidden="true"><path d="M20 18V5M14.500 10.500 20 5l5.500 5.500M9 19v4h22v-4"/></svg>
+              <span>SVG</span>
+            </button>
+          </div>
+          <input type="file" id="labSvgInput" accept=".svg,image/svg+xml" hidden />
         </div>
 
         <div class="opt-group">
@@ -222,6 +247,40 @@
         </button>
       </div>
       <div class="slot-note mono">Bambu Lab PLA colours · named in the 3MF</div>
+
+      <div class="engrave-block">
+        <label class="opt-label" for="engraveInput">Engraving <span class="pro-badge">Pro</span></label>
+        <div class="seed-row engrave-row">
+          <i data-lucide="type"></i>
+          <input type="text" id="engraveInput" maxlength="40" placeholder="Happy Birthday Arun" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="engrave-opts" id="engraveOpts">
+          <div class="slider-row" data-eng="size">
+            <label class="slider">
+              <i data-lucide="a-large-small" class="slider-icon"></i>
+              <span class="slider-label">Text size</span>
+              <span class="slider-value mono"></span>
+              <input type="range" min="4" max="40" step="1" aria-label="Text size" />
+            </label>
+            <button type="button" class="slider-reset" title="Reset to default" aria-label="Reset text size"><i data-lucide="rotate-ccw"></i></button>
+          </div>
+          <div class="slider-row" data-eng="depth" title="How far the letters are cut into the base">
+            <label class="slider">
+              <i data-lucide="arrow-down-to-line" class="slider-icon"></i>
+              <span class="slider-label">Cut depth</span>
+              <span class="slider-value mono"></span>
+              <input type="range" min="0.2" max="2" step="0.1" aria-label="Cut depth" />
+            </label>
+            <button type="button" class="slider-reset" title="Reset to default" aria-label="Reset cut depth"><i data-lucide="rotate-ccw"></i></button>
+          </div>
+          <div class="opt-label">Text colour</div>
+          <div class="segmented" id="engraveColorSeg">
+            <button type="button" data-v="accent"><span class="seg-chip" id="engChipAccent"></span>2nd colour</button>
+            <button type="button" data-v="base"><span class="seg-chip" id="engChipBase"></span>Base colour</button>
+          </div>
+        </div>
+        <div class="slot-note mono">Cut into the underside of the base · mirrored, so it reads right when you turn the maze over</div>
+      </div>
 
       <div class="tile-only">
       <div class="panel-title fab-title">Fabrication</div>

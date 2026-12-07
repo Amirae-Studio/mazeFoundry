@@ -39,7 +39,7 @@ export class Viewer {
     this.controls.dampingFactor = 0.08;
     this.controls.autoRotate = true;
     this.controls.autoRotateSpeed = 0.8;
-    this.controls.maxPolarAngle = Math.PI * 0.52;
+    this.controls.maxPolarAngle = Math.PI * 0.97; // orbit underneath to read the engraving
 
     const key = new THREE.DirectionalLight(0xfff6e8, 1.6);
     key.castShadow = true;

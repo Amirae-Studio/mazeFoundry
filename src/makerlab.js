@@ -8,7 +8,14 @@ import { APP_ID, IN_MAKERLAB } from './env.js';
 let sdk = null;
 let readyPromise = null;
 
-export function initMakerLab({ onStateChange } = {}) {
+// The one paid function point (MakerLab `function_key`): Tile builder,
+// shaped boards and text engraving. The commercial license is
+// `commercial_eeee`, which the host sells and enforces on its own.
+export const PRO_KEY = 'pro';
+// Reserved MakerLab key. Holding the commercial license includes Pro.
+export const COMMERCIAL_KEY = 'commercial_eeee';
+
+export function initMakerLab({ onStateChange, onPaymentChange } = {}) {
   if (!IN_MAKERLAB) return Promise.resolve(null);
   if (readyPromise) return readyPromise;
 
@@ -19,6 +26,7 @@ export function initMakerLab({ onStateChange } = {}) {
       timeout: 20000,
       onDisconnect: () => onStateChange?.('disconnected'),
       onError: (err) => console.error('[MakerLab] runtime error', err),
+      onPaymentChange: (event) => onPaymentChange?.(event),
     })
     .then((ctx) => {
       onStateChange?.('ready');
@@ -83,6 +91,45 @@ export async function exportArtifacts(artifacts, extra = {}) {
     if (err instanceof BridgeError && err.code === ERROR_CODE.EXPORT_USER_CANCELLED) return false;
     const msg = err instanceof BridgeError ? `[${err.code}] ${err.message}` : String(err?.message ?? err);
     await toast(`Export failed: ${msg}`, 'error');
+    return false;
+  }
+}
+
+// Display only — whether to draw a feature as unlocked. Never a gate: the
+// real check is ensureAccess(), which the host verifies.
+export function isUnlocked(functionKey = PRO_KEY) {
+  if (!IN_MAKERLAB) return true; // the standalone site has no paid features
+  const owns = (key) => { try { return isReady() && sdk.isUnlocked(key); } catch { return false; } };
+  return owns(functionKey) || (functionKey === PRO_KEY && owns(COMMERCIAL_KEY));
+}
+
+// Ask the host for access before running a paid feature. Resolves true only
+// when the host grants it; the host shows the purchase flow itself when the
+// user hasn't bought the feature yet. Never unlocks on an error.
+export async function ensureAccess(functionKey = PRO_KEY) {
+  if (!IN_MAKERLAB) return true;
+  if (!can('requestAccess')) {
+    await toast(isReady() ? 'Purchases are not enabled for this app.' : 'Not connected to MakerLab — reload the page and try again.', 'error');
+    return false;
+  }
+  // a commercial-license holder gets Pro: have the host verify that license
+  // instead of asking them to buy Pro on top of it
+  let scope = functionKey;
+  try {
+    if (functionKey === PRO_KEY && !sdk.isUnlocked(PRO_KEY) && sdk.isUnlocked(COMMERCIAL_KEY)) scope = COMMERCIAL_KEY;
+  } catch { /* fall back to the Pro key */ }
+  try {
+    await sdk.requestAccess(scope);
+    return true;
+  } catch (err) {
+    const code = err instanceof BridgeError ? err.code : null;
+    if (code === ERROR_CODE.PAYMENT_CANCELLED) return false; // the user backed out: say nothing
+    const message =
+      code === ERROR_CODE.PAYMENT_FAILED ? 'Payment didn’t go through — nothing was charged. Please try again.'
+      : code === ERROR_CODE.ACCESS_DENIED ? 'This is a Pro feature — unlock Maze Foundry Pro to use it.'
+      : 'Couldn’t check your Pro access. Please try again in a moment.';
+    console.warn('[MakerLab] requestAccess failed', err);
+    await toast(message, code === ERROR_CODE.ACCESS_DENIED ? 'info' : 'error');
     return false;
   }
 }

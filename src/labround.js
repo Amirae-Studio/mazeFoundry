@@ -128,6 +128,58 @@ function circleCentrelines(model) {
   return { open, rim };
 }
 
+// shaped board: walls between unlinked cells + around the kept-cell region,
+// and the cell squares themselves (the open floor area before walls)
+function maskCentrelines(model) {
+  const { cells, at, p, x0, z0 } = model.mask;
+  const open = [], squares = [];
+  cells.forEach(([i, j], a) => {
+    const ax = x0 + i * p, az = z0 + j * p, bx = ax + p, bz = az + p;
+    squares.push([[ax, az], [bx, az], [bx, bz], [ax, bz]]);
+    const right = at(i + 1, j), down = at(i, j + 1);
+    if (right < 0 || !model.links[a].has(right)) open.push([[bx, az], [bx, bz]]);
+    if (down < 0 || !model.links[a].has(down)) open.push([[ax, bz], [bx, bz]]);
+    if (at(i - 1, j) < 0) open.push([[ax, az], [ax, bz]]);
+    if (at(i, j - 1) < 0) open.push([[ax, az], [bx, az]]);
+  });
+  return { open, squares };
+}
+
+function boolTree(type, subject, clip) {
+  const c = new C.Clipper();
+  c.AddPaths(subject, C.PolyType.ptSubject, true);
+  if (clip) c.AddPaths(clip, C.PolyType.ptClip, true);
+  const tree = new C.PolyTree();
+  c.Execute(type, tree, C.PolyFillType.pftNonZero, C.PolyFillType.pftNonZero);
+  return tree;
+}
+const treePaths = (tree) => C.Clipper.PolyTreeToPaths(tree);
+
+// an outline shrunk by `d` mm → rings (used to decide which cells fit)
+export function insetRings(outline, d) {
+  return offset([toPath(outline)], -d, C.JoinType.jtRound, C.EndType.etClosedPolygon).map(fromPath);
+}
+
+// The triangulator (earcut) silently drops vertices that sit exactly on a
+// straight line; the side walls would still use them and leave a T-junction.
+// Drop them up front, with earcut's own test, so both agree.
+export function dropCollinear(ring) {
+  let pts = ring;
+  for (let again = true; again && pts.length > 3;) {
+    again = false;
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = out.length ? out[out.length - 1] : pts[pts.length - 1];
+      const q = pts[i], r = pts[(i + 1) % pts.length];
+      const same = q[0] === p[0] && q[1] === p[1];
+      if (same || (q[1] - p[1]) * (r[0] - q[0]) - (q[0] - p[0]) * (r[1] - q[1]) === 0) again = true;
+      else out.push(q);
+    }
+    pts = out;
+  }
+  return pts;
+}
+
 // ── outline ──
 const ringArea = (r) => {
   let a = 0;
@@ -138,7 +190,7 @@ const ringArea = (r) => {
   return a / 2;
 };
 
-function pointInRing([px, pz], ring) {
+export function pointInRing([px, pz], ring) {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, zi] = ring[i], [xj, zj] = ring[j];
@@ -176,17 +228,37 @@ export function roundedPlan(model) {
   if (model._roundPlan) return model._roundPlan;
   const { lab, spec } = model;
   const t = lab.wallT;
-  const { open, rim } = model.shape === 'circle' ? circleCentrelines(model) : rectCentrelines(model);
+  const round = lab.corners !== 'sharp';
+  const join = round ? C.JoinType.jtRound : C.JoinType.jtMiter;
+  const openEnd = round ? C.EndType.etOpenRound : C.EndType.etOpenSquare;
 
-  const wallPaths = open.length
-    ? offset(open.map(toPath), t / 2, C.JoinType.jtRound, C.EndType.etOpenRound)
-    : [];
-  const rimPaths = offset([toPath(rim)], spec.rimT / 2, C.JoinType.jtRound, C.EndType.etClosedLine);
-  const merged = union(wallPaths, rimPaths);
-  // closing: fillet every inside corner with radius f
-  const f = Math.min(t * 0.6, spec.corridor * 0.2);
-  const grown = offset(merged, f, C.JoinType.jtRound, C.EndType.etClosedPolygon);
-  const tree = offsetTree(grown, -f);
+  let merged;
+  if (model.shape === 'mask') {
+    // solid = the margin between the outline and the cell region + the walls
+    const { open, squares } = maskCentrelines(model);
+    const wallPaths = offset(open.map(toPath), t / 2, join, openEnd);
+    const floorArea = treePaths(boolTree(C.ClipType.ctUnion, squares.map(toPath)));
+    const margin = treePaths(boolTree(C.ClipType.ctDifference, [toPath(model.mask.outline)], floorArea));
+    merged = union(wallPaths, margin);
+  } else {
+    const { open, rim } = model.shape === 'circle' ? circleCentrelines(model) : rectCentrelines(model);
+    const wallPaths = open.length ? offset(open.map(toPath), t / 2, join, openEnd) : [];
+    const rimPaths = offset([toPath(rim)], spec.rimT / 2, join, C.EndType.etClosedLine);
+    merged = union(wallPaths, rimPaths);
+  }
+  let tree;
+  if (round) {
+    // closing: fillet every inside corner with radius f
+    const f = Math.min(t * 0.6, spec.corridor * 0.2);
+    tree = offsetTree(offset(merged, f, C.JoinType.jtRound, C.EndType.etClosedPolygon), -f);
+  } else {
+    // grow by a hair so solids that only touch at a corner point overlap
+    // instead: a point contact would be a non-manifold edge once extruded
+    const co = new C.ClipperOffset(4, 0.02 * SCALE);
+    co.AddPaths(treePaths(boolTree(C.ClipType.ctUnion, merged)), C.JoinType.jtMiter, C.EndType.etClosedPolygon);
+    tree = new C.PolyTree();
+    co.Execute(tree, 0.05 * SCALE);
+  }
 
   // walk the PolyTree: outer nodes are wall solids, hole nodes are floor areas
   const walls = [], floors = [];
@@ -196,7 +268,7 @@ export function roundedPlan(model) {
   // (a few µm apart) are merged first: earcut turns them into stray slivers.
   const rings = new Map();
   const ringOfNode = (node) => {
-    if (!rings.has(node)) rings.set(node, fromPath(C.Clipper.CleanPolygon(node.Contour(), 0.01 * SCALE)));
+    if (!rings.has(node)) rings.set(node, dropCollinear(fromPath(C.Clipper.CleanPolygon(node.Contour(), 0.01 * SCALE))));
     return rings.get(node);
   };
   const usable = (node) => ringOfNode(node).length >= 3;
@@ -242,6 +314,39 @@ export function roundedPlan(model) {
   return model._roundPlan;
 }
 
+// Split every triangle edge that has another vertex lying exactly on it, so
+// neighbouring triangles (and the side walls) share whole edges.
+export function splitAtVertices(tris, floatPts) {
+  // exact integer (µm) arithmetic: a float test can disagree with itself
+  // from the two sides of one edge
+  const pts = floatPts.map(([x, z]) => [Math.round(x * SCALE), Math.round(z * SCALE)]);
+  const out = [];
+  const queue = tris.map((t) => t.slice());
+  const onEdge = (a, b) => {
+    const [ax, az] = pts[a], [bx, bz] = pts[b];
+    const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), z0 = Math.min(az, bz), z1 = Math.max(az, bz);
+    for (let m = 0; m < pts.length; m++) {
+      const [mx, mz] = pts[m];
+      if (mx < x0 || mx > x1 || mz < z0 || mz > z1) continue;
+      if ((mx === ax && mz === az) || (mx === bx && mz === bz)) continue;
+      if ((bx - ax) * (mz - az) - (bz - az) * (mx - ax) === 0) return m;
+    }
+    return -1;
+  };
+  let guard = tris.length * 50 + 1000;
+  while (queue.length && guard-- > 0) {
+    const [a, b, c] = queue.pop();
+    // zero-area triangles carry no surface: drop them, the splits cover it
+    if ((pts[b][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b][1] - pts[a][1]) * (pts[c][0] - pts[a][0]) === 0) continue;
+    let m;
+    if ((m = onEdge(a, b)) >= 0) queue.push([a, m, c], [m, b, c]);
+    else if ((m = onEdge(b, c)) >= 0) queue.push([a, b, m], [a, m, c]);
+    else if ((m = onEdge(c, a)) >= 0) queue.push([a, b, m], [m, b, c]);
+    else out.push([a, b, c]);
+  }
+  return out.concat(queue);
+}
+
 // ── 3D ──
 export function buildRoundedMesh(model) {
   const { lab, spec } = model;
@@ -272,10 +377,14 @@ export function buildRoundedMesh(model) {
     else out.push(a, b, c);
   };
 
+  // straight grid walls put vertices of one ring exactly on another ring's
+  // line; the triangulator then leaves T-junctions that have to be split
+  const splitOnEdges = lab.corners === 'sharp';
   const cap = (outer, holes, y, want, floor) => {
     const v2 = (r) => r.map(([x, z]) => new THREE.Vector2(x, z));
-    const tris = THREE.ShapeUtils.triangulateShape(v2(outer), holes.map(v2));
+    let tris = THREE.ShapeUtils.triangulateShape(v2(outer), holes.map(v2));
     const pts = [outer, ...holes].flat();
+    if (splitOnEdges) tris = splitAtVertices(tris, pts);
     // earcut's triangles all share one winding. Pick the flip from the
     // largest triangle, then apply it to every one: a near-zero sliver has
     // no trustworthy normal of its own and would otherwise come out flipped.

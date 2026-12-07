@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { THEME } from './tiles.js';
-import { buildRoundedMesh, drawRoundedPlan } from './labround.js';
+import { buildRoundedMesh, drawRoundedPlan, insetRings, pointInRing } from './labround.js';
+import { SHAPE_PRESETS, PRO_SHAPES } from './shapes.js';
 
 // Labyrinth mode: a classic tilt-maze with thin, tall walls on a fine grid,
 // generated from a seed. Square or circular, with optional loops and trap
@@ -18,7 +19,8 @@ import { buildRoundedMesh, drawRoundedPlan } from './labround.js';
 // Units are millimetres.
 
 export const LAB_DEFAULTS = {
-  shape: 'rect',   // 'rect' | 'circle'
+  shape: 'rect',   // 'rect' | 'circle' | Pro outlines: 'heart' | 'hexagon' | 'star' | 'shield' | 'custom'
+  shapePts: null,  // normalised outline for shape 'custom' (from an uploaded SVG)
   cols: 12,
   rows: 12,
   rings: 7,
@@ -35,11 +37,17 @@ export const LAB_DEFAULTS = {
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+const validPts = (pts) =>
+  Array.isArray(pts) && pts.length >= 3 &&
+  pts.every((p) => Array.isArray(p) && Number.isFinite(+p[0]) && Number.isFinite(+p[1]));
+
 export function normalizeLab(lab) {
   const n = (v, d) => (Number.isFinite(+v) ? +v : d);
   const L = LAB_DEFAULTS;
   return {
-    shape: lab.shape === 'circle' ? 'circle' : 'rect',
+    shape: lab.shape === 'circle' || (PRO_SHAPES.includes(lab.shape) && (lab.shape !== 'custom' || validPts(lab.shapePts)))
+      ? lab.shape : 'rect',
+    shapePts: validPts(lab.shapePts) ? lab.shapePts.slice(0, 400).map(([x, z]) => [clamp(+x, -1, 1), clamp(+z, -1, 1)]) : null,
     cols: Math.round(clamp(n(lab.cols, L.cols), 3, 40)),
     rows: Math.round(clamp(n(lab.rows, L.rows), 3, 40)),
     rings: Math.round(clamp(n(lab.rings, L.rings), 2, 20)),
@@ -181,7 +189,87 @@ export function buildLabyrinth(input) {
   const lab = normalizeLab(input);
   const spec = labSpec(lab);
   const rng = mulberry32(lab.seed * 2654435761);
-  return lab.shape === 'circle' ? buildCircle(lab, spec, rng) : buildRect(lab, spec, rng);
+  if (lab.shape === 'circle') return buildCircle(lab, spec, rng);
+  if (lab.shape === 'rect') return buildRect(lab, spec, rng);
+  // an outline too small / thin to hold a maze falls back to a square board
+  return buildMask(lab, spec, rng) ?? { ...buildRect(lab, spec, rng), shapeFailed: true };
+}
+
+// ── shaped board (Pro): a grid maze clipped to an outline ──
+// Cells are squares of one pitch (corridor + wall). A cell is kept when it
+// sits wholly inside the outline, a rim's width in from the edge; the maze
+// is carved on the kept cells and the leftover margin between the stair-step
+// cell region and the smooth outline is filled solid (see labround.js).
+function buildMask(lab, spec, rng) {
+  const C = lab.cols, R = lab.rows;
+  const { corridor: w, rimT } = spec;
+  const p = w + lab.wallT;
+  const W = C * p + 2 * rimT, D = R * p + 2 * rimT;
+  const pts = (lab.shape === 'custom' ? lab.shapePts : SHAPE_PRESETS[lab.shape]) ?? SHAPE_PRESETS.heart;
+  const outline = pts.map(([x, z]) => [(x * W) / 2, (z * D) / 2]);
+  const inner = insetRings(outline, rimT);
+  if (!inner.length) return null;
+  const inside = (pt) => inner.some((r) => pointInRing(pt, r));
+
+  const x0 = (-C * p) / 2, z0 = (-R * p) / 2;
+  const keep = new Uint8Array(C * R);
+  for (let j = 0; j < R; j++) {
+    for (let i = 0; i < C; i++) {
+      const ax = x0 + i * p, az = z0 + j * p;
+      let ok = true;
+      for (const [fx, fz] of [[0, 0], [1, 0], [1, 1], [0, 1], [0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]]) {
+        if (!inside([ax + fx * p, az + fz * p])) { ok = false; break; }
+      }
+      keep[j * C + i] = ok ? 1 : 0;
+    }
+  }
+  // keep only the largest connected patch, so every cell is reachable
+  const comp = new Int32Array(C * R).fill(-1);
+  let best = -1, bestSize = 0, nComp = 0;
+  for (let s0 = 0; s0 < C * R; s0++) {
+    if (!keep[s0] || comp[s0] >= 0) continue;
+    const q = [s0];
+    comp[s0] = nComp;
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h], i = c % C, j = (c - i) / C;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ni = i + di, nj = j + dj;
+        if (ni < 0 || nj < 0 || ni >= C || nj >= R) continue;
+        const n = nj * C + ni;
+        if (keep[n] && comp[n] < 0) { comp[n] = nComp; q.push(n); }
+      }
+    }
+    if (q.length > bestSize) { bestSize = q.length; best = nComp; }
+    nComp++;
+  }
+  if (bestSize < 4) return null;
+
+  const cells = []; // id → [i, j]
+  const idAt = new Int32Array(C * R).fill(-1);
+  for (let c = 0; c < C * R; c++) {
+    if (comp[c] !== best) continue;
+    idAt[c] = cells.length;
+    cells.push([c % C, Math.floor(c / C)]);
+  }
+  const at = (i, j) => (i < 0 || j < 0 || i >= C || j >= R ? -1 : idAt[j * C + i]);
+  const nbrs = cells.map(([i, j]) =>
+    [at(i - 1, j), at(i + 1, j), at(i, j - 1), at(i, j + 1)].filter((n) => n >= 0));
+
+  const start = 0; // first kept cell in reading order (top-left-most)
+  const m = finish(lab, nbrs, start, (links) => {
+    const { dist } = bfs(links, start);
+    let far = 0;
+    for (let i = 0; i < dist.length; i++) if (dist[i] > dist[far]) far = i;
+    return far;
+  }, rng);
+
+  return {
+    lab, spec, shape: 'mask', ...m, start,
+    mask: { outline, cells, at, p, x0, z0 },
+    cellCenter: (c) => [x0 + (cells[c][0] + 0.5) * p, z0 + (cells[c][1] + 0.5) * p],
+    size: { w: W, d: D },
+    cells: cells.length,
+  };
 }
 
 function finish(lab, nbrs, start, pickGoal, rng) {
@@ -387,7 +475,7 @@ export function buildLabyrinthMesh(model) {
   const rb = lab.marbleD / 2;
   const [sx, sz] = model.cellCenter(model.start);
   const marble = { x: sx, y: lab.floorT + rb, z: sz, r: rb };
-  if (lab.corners === 'round') {
+  if (lab.corners === 'round' || model.shape === 'mask') {
     return { geometry: buildRoundedMesh(model), marble, stats: { height: lab.floorT + lab.wallH } };
   }
 
@@ -510,8 +598,9 @@ const rgb = (a) => `rgb(${a[0]}, ${a[1]}, ${a[2]})`;
 const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
 
 export function drawLabyrinth(ctx, model, box, opts = {}) {
-  const { grid, size } = model;
-  const { uB, vB, kind, periodic } = grid;
+  const { size } = model;
+  const grid = model.grid ?? {}; // shaped boards have outlines, not a block grid
+  const { uB = [], vB = [], kind, periodic } = grid;
   const nu = uB.length - 1, nv = vB.length - 1;
   const scale = Math.min(box.w / size.w, box.h / size.d);
   const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
@@ -525,7 +614,7 @@ export function drawLabyrinth(ctx, model, box, opts = {}) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.scale(scale, scale);
-  if (model.lab.corners === 'round') {
+  if (model.lab.corners === 'round' || model.shape === 'mask') {
     drawRoundedPlan(ctx, model, colors);
   } else if (!periodic) {
     for (let iv = 0; iv < nv; iv++) {

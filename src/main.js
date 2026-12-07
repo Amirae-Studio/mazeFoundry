@@ -13,7 +13,10 @@ import { isConfigured } from './supabase.js';
 import { initLibrary, openLibrary } from './library.js';
 import { refreshIcons } from './icons.js';
 import { IN_MAKERLAB } from './env.js';
-import { initMakerLab, exportArtifacts, confirmAction, toast } from './makerlab.js';
+import { initMakerLab, exportArtifacts, confirmAction, toast, ensureAccess, isUnlocked } from './makerlab.js';
+import { PRO_SHAPES, outlineFromSVG } from './shapes.js';
+import { engraveBase, cleanEngraveText, normalizeEngrave, ENGRAVE_DEFAULTS } from './engrave.js';
+import engraveFont from 'three/examples/fonts/helvetiker_bold.typeface.json';
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,7 +30,18 @@ const storage = {
 // Inside MakerLab the host owns accounts, exports and payments: hide the
 // Supabase account / cloud library chrome and connect to the host early.
 document.body.classList.toggle('in-makerlab', IN_MAKERLAB);
-initMakerLab();
+// Pro state is display-only and always read back from the SDK (handshake
+// snapshot + onPaymentChange); the real gate is ensureAccess() on Generate.
+function refreshPro() {
+  const on = IN_MAKERLAB && isUnlocked();
+  document.body.classList.toggle('pro-unlocked', on);
+  const btn = document.getElementById('proBtn');
+  if (!btn) return;
+  btn.hidden = !IN_MAKERLAB;
+  document.getElementById('proBtnLabel').textContent = on ? 'Pro unlocked' : 'Get Pro';
+  btn.title = on ? 'Tile builder, custom shapes and engraving are unlocked' : 'Unlock Tile builder, custom shapes and text engraving';
+}
+initMakerLab({ onPaymentChange: refreshPro }).then(refreshPro);
 
 // ── editor ──
 const editor = new Editor($('editorCanvas'), { onChange: onEditorChange });
@@ -254,10 +268,52 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
-generateBtn.addEventListener('click', () => {
+// ── Pro ──
+// Tile builder, shaped boards and engraving are the paid function point in
+// MakerLab. Designing and previewing stay free; the host is asked for access
+// each time a Pro design is turned into a mesh or exported.
+let engraveText = '';
+let engraveOpts = { ...ENGRAVE_DEFAULTS }; // { size mm, depth mm, accent }
+let viewerIsPro = false;
+function proNeeds() {
+  const needs = [];
+  if (mode !== 'lab') needs.push('Tile builder');
+  else if (PRO_SHAPES.includes(lab.shape)) needs.push('Custom shapes');
+  if (engraveText.trim()) needs.push('Text engraving');
+  return needs;
+}
+async function proAllowed() {
+  if (!IN_MAKERLAB || !proNeeds().length) return true;
+  return ensureAccess();
+}
+function withEngraving(geometry, minSolid) {
+  if (!engraveText.trim()) return { geometry, note: '' };
+  try {
+    const r = engraveBase(geometry, engraveText, engraveFont, { ...engraveOpts, minSolid });
+    return { geometry: r.geometry, note: r.note ? ` · ${r.note}` : '' };
+  } catch (err) {
+    console.error('[engrave]', err);
+    return { geometry, note: ' · engraving skipped' };
+  }
+}
+
+let generating = false;
+generateBtn.addEventListener('click', async () => {
+  if (generating) return;
+  generating = true;
+  try {
+    if (!(await proAllowed())) return;
+  } finally {
+    generating = false;
+  }
+  viewerIsPro = proNeeds().length > 0;
   if (mode === 'lab') { generateLab(); return; }
   const params = readParams();
-  const { geometry, marble, handles, stats } = buildMazeMesh(editor.cells, params);
+  const built = buildMazeMesh(editor.cells, params);
+  const { marble, handles, stats } = built;
+  const engraved = withEngraving(built.geometry, params.baseH - stats.g);
+  const geometry = engraved.geometry;
+  const keepView = !$('viewerView').hidden; // re-cut in place: don't move the camera
   viewer.show(geometry, marble);
   showView('viewer');
   const tris = geometry.index.count / 3;
@@ -267,8 +323,8 @@ generateBtn.addEventListener('click', () => {
         : 'paddle handle'}`
     : '';
   $('viewerInfo').textContent =
-    `${editor.cols * params.cellMM} × ${editor.rows * params.cellMM} × ${stats.height.toFixed(1)} mm · marble Ø ${params.marbleD} mm${handleNote} · ${tris.toLocaleString()} triangles · drag to orbit`;
-  viewer.fit();
+    `${editor.cols * params.cellMM} × ${editor.rows * params.cellMM} × ${stats.height.toFixed(1)} mm · marble Ø ${params.marbleD} mm${handleNote}${engraved.note} · ${tris.toLocaleString()} triangles · drag to orbit`;
+  if (!keepView) viewer.fit();
 });
 
 $('backBtn').addEventListener('click', () => showView('editor'));
@@ -301,6 +357,8 @@ async function exportViaMakerLab(format) {
   exporting = true;
   for (const id of ['export3mfBtn', 'exportBtn']) $(id).disabled = true;
   try {
+    // a Pro mesh is a paid run: the host re-checks access before it leaves
+    if (viewerIsPro && !(await ensureAccess())) return;
     const base = exportBaseName();
     const common = {
       coverImage: viewer.capture(),
@@ -449,6 +507,7 @@ function applyColors() {
   const grooveRgb = hexToRgb(grooveEff.hex);
 
   setTileTheme({ base: bodyRgb, channel: grooveRgb, trap: TRAP_RGB });
+  syncEngraveControls(); // colour chips on the text-colour switch
   editor.render();
   redrawPreviews();
   viewer.setColors(
@@ -629,6 +688,8 @@ function currentDesign() {
     colors: { body: bodyFil.name, groove: grooveFil.name, mode: colorMode },
     mode,
     lab: { ...lab },
+    engrave: engraveText,
+    engraveOpts: { ...engraveOpts },
     sizeLabel: mode === 'lab' && labModel
       ? `${Math.round(labModel.size.w)}×${Math.round(labModel.size.d)}mm`
       : `${editor.cols * readParams().cellMM}×${editor.rows * readParams().cellMM}mm`,
@@ -656,6 +717,10 @@ function applyDesign(data) {
   const dim = (v, d) => Math.max(2, Math.min(12, Math.round(+v) || d));
   editor.load(dim(data.cols, 5), dim(data.rows, 4), data.tiles);
   if (data.lab) lab = normalizeLab({ ...LAB_DEFAULTS, ...data.lab });
+  engraveText = cleanEngraveText(data.engrave);
+  $('engraveInput').value = engraveText;
+  engraveOpts = normalizeEngrave(data.engraveOpts);
+  syncEngraveControls();
   setMode(data.mode === 'lab' ? 'lab' : 'tiles');
   applyColors();
   return true;
@@ -769,7 +834,7 @@ seedInput.addEventListener('change', () => { lab.seed = +seedInput.value; regenL
 $('labDiceBtn').addEventListener('click', () => {
   lab.seed = Math.floor(Math.random() * 1e6);
   regenLab();
-  if (!$('viewerView').hidden) generateLab();
+  if (!$('viewerView').hidden) generateBtn.click();
 });
 
 $('modeSeg').addEventListener('click', (e) => {
@@ -790,7 +855,7 @@ function setMode(m) {
 function syncLabControls() {
   for (const key of sliderEls.keys()) paintSlider(key);
   seedInput.value = lab.seed;
-  for (const b of $('labShapeSeg').children) b.classList.toggle('on', b.dataset.v === lab.shape);
+  for (const b of [...$('labShapeSeg').children, ...$('labProShapeSeg').children]) b.classList.toggle('on', b.dataset.v === lab.shape);
   for (const b of $('labStyleSeg').children) b.classList.toggle('on', b.dataset.v === lab.style);
   for (const b of $('labCornerSeg').children) b.classList.toggle('on', b.dataset.v === lab.corners);
   document.body.classList.toggle('lab-circle', lab.shape === 'circle');
@@ -833,13 +898,89 @@ function updateLabNote() {
     (tooBig ? ' · larger than a 256 mm bed' : '');
   generateBtn.disabled = false;
   issuesBadge.hidden = true;
-  $('labHint').textContent = `corridor ${m.spec.corridor.toFixed(1)} mm (marble + 2.4) · rim ${m.spec.rimT} mm`;
+  $('labHint').textContent = m.shapeFailed
+    ? 'That outline is too small to hold a maze — add columns / rows. Showing a square board for now.'
+    : `corridor ${m.spec.corridor.toFixed(1)} mm (marble + 2.4) · rim ${m.spec.rimT} mm`;
 }
 
 $('labShapeSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
   if (b) { lab.shape = b.dataset.v; regenLab(); }
 });
+// Pro outlines: four presets, or the largest outline of an uploaded SVG
+$('labProShapeSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  if (b.dataset.v === 'custom') { $('labSvgInput').click(); return; }
+  lab.shape = b.dataset.v;
+  regenLab();
+});
+$('labSvgInput').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = ''; // let the same file be picked again
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) { toast('That SVG is too big — keep it under 2 MB.', 'error'); return; }
+  try {
+    lab.shapePts = outlineFromSVG(await file.text());
+    lab.shape = 'custom';
+    regenLab();
+  } catch (err) {
+    toast(err?.message ?? 'Could not read that SVG.', 'error');
+  }
+});
+// Engraving options: letter size, cut depth, and which colour the cut gets.
+// With the 3D view open, changes re-cut the mesh after a short pause.
+let engraveTimer = 0;
+function engraveChanged() {
+  syncEngraveControls();
+  save();
+  clearTimeout(engraveTimer);
+  if (!$('viewerView').hidden) engraveTimer = setTimeout(() => generateBtn.click(), 350);
+}
+function syncEngraveControls() {
+  for (const row of $('engraveOpts').querySelectorAll('[data-eng]')) {
+    const key = row.dataset.eng;
+    const input = row.querySelector('input');
+    const v = engraveOpts[key];
+    input.value = v;
+    const frac = Math.max(0, Math.min(1, (v - +input.min) / (+input.max - +input.min)));
+    row.style.setProperty('--p', `${frac * 100}%`);
+    row.style.setProperty('--pn', String(frac));
+    row.querySelector('.slider-value').textContent = `${+(+v).toFixed(1)} mm`;
+    row.classList.toggle('is-default', v === ENGRAVE_DEFAULTS[key]);
+  }
+  for (const b of $('engraveColorSeg').children) b.classList.toggle('on', (b.dataset.v === 'accent') === engraveOpts.accent);
+  $('engChipAccent').style.background = grooveFil.hex;
+  $('engChipBase').style.background = bodyFil.hex;
+  $('engraveOpts').classList.toggle('is-empty', !engraveText.trim());
+}
+for (const row of $('engraveOpts').querySelectorAll('[data-eng]')) {
+  const key = row.dataset.eng;
+  row.querySelector('input').addEventListener('input', (e) => {
+    engraveOpts[key] = +e.target.value;
+    engraveChanged();
+  });
+  row.querySelector('.slider-reset').addEventListener('click', () => {
+    engraveOpts[key] = ENGRAVE_DEFAULTS[key];
+    engraveChanged();
+  });
+}
+$('engraveColorSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  engraveOpts.accent = b.dataset.v === 'accent';
+  engraveChanged();
+});
+$('engraveInput').addEventListener('input', (e) => {
+  engraveText = cleanEngraveText(e.target.value);
+  if (e.target.value !== engraveText) e.target.value = engraveText;
+  engraveChanged();
+});
+$('proBtn').addEventListener('click', async () => {
+  if (isUnlocked()) return;
+  if (await ensureAccess()) toast('Maze Foundry Pro unlocked — enjoy!', 'success');
+});
+
 $('labStyleSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
   if (b) { lab.style = b.dataset.v; regenLab(); }
@@ -849,12 +990,12 @@ $('labCornerSeg').addEventListener('click', (e) => {
   if (!b) return;
   lab.corners = b.dataset.v;
   regenLab();
-  if (!$('viewerView').hidden) generateLab(); // update the 3D view in place
+  if (!$('viewerView').hidden) generateBtn.click(); // update the 3D view in place
 });
 $('labNewBtn').addEventListener('click', () => {
   lab.seed = Math.floor(Math.random() * 1e6);
   regenLab();
-  if (!$('viewerView').hidden) generateLab();
+  if (!$('viewerView').hidden) generateBtn.click();
 });
 $('labSolveBtn').addEventListener('click', (e) => {
   showSolution = !showSolution;
@@ -864,14 +1005,18 @@ $('labSolveBtn').addEventListener('click', (e) => {
 
 function generateLab() {
   if (!labModel) regenLab();
-  const { geometry, marble } = buildLabyrinthMesh(labModel);
+  const built = buildLabyrinthMesh(labModel);
+  const { marble } = built;
+  const engraved = withEngraving(built.geometry, lab.floorT - labModel.spec.pocketD);
+  const geometry = engraved.geometry;
+  const keepView = !$('viewerView').hidden; // re-cut in place: don't move the camera
   viewer.show(geometry, marble);
   showView('viewer');
   const tris = geometry.index.count / 3;
   $('viewerInfo').textContent =
-    `${$('boardDims').textContent} · marble Ø ${lab.marbleD} mm · ${labModel.holes.size} trap holes · ` +
+    `${$('boardDims').textContent} · marble Ø ${lab.marbleD} mm · ${labModel.holes.size} trap holes${engraved.note} · ` +
     `${tris.toLocaleString()} triangles · drag to orbit`;
-  viewer.fit();
+  if (!keepView) viewer.fit();
 }
 
 // ── persistence ──

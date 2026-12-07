@@ -2,7 +2,12 @@
   "appId": "maze-foundry",
   "name": "Maze Foundry",
   "entryUrl": "http://localhost:5174/",
-  "capabilities": ["export", "dialog", "toast"],
+  "capabilities": [
+    "export",
+    "dialog",
+    "toast",
+    "requestAccess"
+  ],
   "csp": {
     "script-src": "'self' 'unsafe-inline'",
     "style-src": "'self' 'unsafe-inline' https://fonts.googleapis.com",
@@ -22,7 +27,54 @@
   "permissionsOverrides": {
     "localFonts": false
   },
-  "membershipType": "free",
-  "membership": { "status": "unpurchased", "functionKeys": [] },
-  "priceInfo": { "functions": [] }
+  "membershipType": "partial_buyout",
+  "membership": {
+    "status": "unpurchased",
+    "functionKeys": []
+  },
+  "priceInfo": {
+    "functions": [
+      {
+        "functionKey": "pro",
+        "functionName": "Maze Foundry Pro",
+        "originPrice": 9000,
+        "originPriceDisplay": {
+          "amount": 9000,
+          "currency": "USD",
+          "currencySign": "$"
+        },
+        "discountConfig": {
+          "discountPrice": 9000,
+          "discountPriceDisplay": {
+            "amount": 9000,
+            "currency": "USD",
+            "currencySign": "$"
+          },
+          "startTime": 1700000000,
+          "endTime": 1700000001
+        }
+      },
+      {
+        "functionKey": "commercial_eeee",
+        "functionName": "Commercial License",
+        "originPrice": 49000,
+        "originPriceDisplay": {
+          "amount": 49000,
+          "currency": "USD",
+          "currencySign": "$"
+        },
+        "permissionScope": "<p>Permission to sell physical prints of mazes you generate with Maze Foundry, in any quantity, online or in person.</p><ul><li>Covers every maze you export while you hold this license.</li><li>Does not cover reselling or sharing the digital files (STL / 3MF / OBJ).</li><li>Does not cover reselling the generator itself.</li></ul><p><strong>Attribution appreciated, not required.</strong></p>",
+        "discountConfig": {
+          "discountPrice": 49000,
+          "discountPriceDisplay": {
+            "amount": 49000,
+            "currency": "USD",
+            "currencySign": "$"
+          },
+          "startTime": 1700000000,
+          "endTime": 1700000001
+        }
+      }
+    ]
+  }
 }

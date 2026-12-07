@@ -20,6 +20,9 @@ import {
   Dices,
   RotateCcw,
   Hash,
+  Type,
+  ALargeSmall,
+  ArrowDownToLine,
 } from 'lucide';
 
 // Converts every <i data-lucide="..."> in the document into an inline SVG.
@@ -29,7 +32,7 @@ export function refreshIcons() {
     icons: {
       PencilRuler, Globe, LibraryBig, CloudUpload, Lock, Heart, Trash2, FolderOpen,
       Columns3, Rows3, Target, CircleDot, Repeat, Circle, MoveVertical, MoveHorizontal,
-      Layers, Dices, RotateCcw, Hash,
+      Layers, Dices, RotateCcw, Hash, Type, ALargeSmall, ArrowDownToLine,
     },
   });
 }
