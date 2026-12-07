@@ -6,7 +6,7 @@ import { buildMazeMesh } from './mesh.js';
 import { LAB_DEFAULTS, normalizeLab, buildLabyrinth, buildLabyrinthMesh, drawLabyrinth } from './labyrinth.js';
 import { Viewer } from './viewer.js';
 import { export3MF } from './export3mf.js';
-import { toSTL, toOBJ, downloadBlob } from './exporters.js';
+import { toSTL, toOBJ, downloadBlob, ballGeometry } from './exporters.js';
 import { drawXSection } from './xsection.js';
 import { auth } from './auth.js';
 import { isConfigured } from './supabase.js';
@@ -273,6 +273,18 @@ window.addEventListener('hashchange', route);
 // MakerLab. Designing and previewing stay free; the host is asked for access
 // each time a Pro design is turned into a mesh or exported.
 let engraveText = '';
+// Optional printed ball (free): exported on its own plate, in its own colour.
+const BALL_COLORS = [
+  ['Silver', '#c9ced6'], ['White', '#ffffff'], ['Black', '#1f1f22'], ['Red', '#d6342c'],
+  ['Orange', '#f28c28'], ['Yellow', '#f5c518'], ['Green', '#2e9e5b'], ['Blue', '#2b6fd6'],
+];
+let ball = { include: false, color: BALL_COLORS[0][1] };
+const normalizeBall = (b) => ({
+  include: b?.include === true,
+  color: BALL_COLORS.some(([, hex]) => hex === b?.color) ? b.color : BALL_COLORS[0][1],
+});
+const ballName = () => BALL_COLORS.find(([, hex]) => hex === ball.color)?.[0] ?? 'Ball';
+const ballDiameter = () => (mode === 'lab' ? lab.marbleD : readParams().marbleD);
 let engraveOpts = { ...ENGRAVE_DEFAULTS }; // { size mm, depth mm, accent }
 let viewerIsPro = false;
 function proNeeds() {
@@ -349,6 +361,7 @@ function exportMaterials() {
 }
 
 const exportBaseName = () => (mode === 'lab' ? 'maze-foundry-labyrinth' : 'maze-foundry');
+const ballMaterial = () => ({ role: 'Ball', name: ballName(), hex: ball.color });
 
 let exporting = false;
 async function exportViaMakerLab(format) {
@@ -364,13 +377,27 @@ async function exportViaMakerLab(format) {
       coverImage: viewer.capture(),
       description: $('viewerInfo').textContent.replace(/ · drag to orbit$/, '').slice(0, 1000),
     };
-    const artifact = format === 'stl'
-      ? { ...common, fileName: `${base}.stl`, format: 'stl', buffer: toSTL(geometry) }
-      : (() => {
-          const { obj, mtl } = toOBJ(geometry, exportMaterials(), `${base}.mtl`);
-          return { ...common, fileName: `${base}.obj`, format: 'obj', buffer: obj, mtl };
-        })();
-    if (await exportArtifacts([artifact])) await toast('Export ready — happy printing!', 'success');
+    const ballGeo = ball.include ? ballGeometry(ballDiameter()) : null;
+    const artifacts = [];
+    if (format === 'stl') {
+      artifacts.push({ ...common, fileName: `${base}.stl`, format: 'stl', buffer: toSTL(geometry) });
+      // STL has no plates: the ball goes along as a second file
+      if (ballGeo) artifacts.push({ ...common, fileName: `${base}-ball.stl`, format: 'stl', buffer: toSTL(ballGeo) });
+    } else {
+      const { obj, mtl } = toOBJ(geometry, exportMaterials(), `${base}.mtl`);
+      if (ballGeo) {
+        // multi-plate OBJ: plate 1 = the maze, plate 2 = the ball (a sphere
+        // only touches the bed at a point, so that plate prints with supports)
+        const b = toOBJ(ballGeo, [ballMaterial()], `${base}.mtl`, 'ball');
+        artifacts.push({
+          ...common, fileName: `${base}.obj`, format: 'obj', buffer: [obj, b.obj], mtl: `${mtl}\n${b.mtl}`,
+          printConfig: { plates: [{}, { enableSupport: '1' }] },
+        });
+      } else {
+        artifacts.push({ ...common, fileName: `${base}.obj`, format: 'obj', buffer: obj, mtl });
+      }
+    }
+    if (await exportArtifacts(artifacts)) await toast('Export ready — happy printing!', 'success');
   } catch (err) {
     console.error(err);
     await toast(`Export failed: ${err?.message ?? err}`, 'error');
@@ -384,12 +411,21 @@ $('exportBtn').addEventListener('click', gated(() => {
   if (!viewer.exportGeometry) return;
   if (IN_MAKERLAB) { exportViaMakerLab('stl'); return; }
   downloadBlob(new Blob([toSTL(viewer.exportGeometry)], { type: 'model/stl' }), `${exportBaseName()}.stl`);
+  if (ball.include) {
+    setTimeout(() => downloadBlob(new Blob([toSTL(ballGeometry(ballDiameter()))], { type: 'model/stl' }), `${exportBaseName()}-ball.stl`), 400);
+  }
 }));
 
 $('export3mfBtn').addEventListener('click', gated(() => {
   if (!viewer.exportGeometry) return;
   if (IN_MAKERLAB) { exportViaMakerLab('3mf'); return; }
   downloadBlob(export3MF(viewer.exportGeometry, exportMaterials()), `${exportBaseName()}.3mf`);
+  if (ball.include) {
+    // the standalone 3MF is single-plate, so the ball is a second file
+    const g = ballGeometry(ballDiameter());
+    g.addGroup(0, g.index.count, 0);
+    setTimeout(() => downloadBlob(export3MF(g, [ballMaterial()], 'Maze Foundry ball'), `${exportBaseName()}-ball.3mf`), 400);
+  }
 }));
 
 // ── account UI + unlock modal ──
@@ -689,6 +725,7 @@ function currentDesign() {
     mode,
     lab: { ...lab },
     engrave: engraveText,
+    ball: { ...ball },
     engraveOpts: { ...engraveOpts },
     sizeLabel: mode === 'lab' && labModel
       ? `${Math.round(labModel.size.w)}×${Math.round(labModel.size.d)}mm`
@@ -720,6 +757,8 @@ function applyDesign(data) {
   engraveText = cleanEngraveText(data.engrave);
   $('engraveInput').value = engraveText;
   engraveOpts = normalizeEngrave(data.engraveOpts);
+  ball = normalizeBall(data.ball);
+  syncBallControls();
   syncEngraveControls();
   setMode(data.mode === 'lab' ? 'lab' : 'tiles');
   applyColors();
@@ -928,6 +967,37 @@ $('labSvgInput').addEventListener('change', async (e) => {
     toast(err?.message ?? 'Could not read that SVG.', 'error');
   }
 });
+// ── ball ──
+for (const [name, hex] of BALL_COLORS) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'ball-swatch';
+  b.dataset.hex = hex;
+  b.title = name;
+  b.setAttribute('aria-label', `${name} ball`);
+  b.style.background = hex;
+  $('ballSwatches').appendChild(b);
+}
+function syncBallControls() {
+  $('ballToggle').checked = ball.include;
+  $('ballSwatches').classList.toggle('is-off', !ball.include);
+  for (const b of $('ballSwatches').children) b.classList.toggle('on', b.dataset.hex === ball.color);
+  $('ballNote').textContent = ball.include
+    ? `${ballName()} ball, Ø ${ballDiameter()} mm · comes on its own plate in the download`
+    : 'Comes on its own plate in the download · same size as Marble Ø';
+  // the 3D marble shows the printed colour; otherwise it stays a glass marble
+  viewer.setMarbleColor(ball.include ? hexToNum(ball.color) : null);
+}
+$('ballToggle').addEventListener('change', (e) => { ball.include = e.target.checked; syncBallControls(); save(); });
+$('ballSwatches').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-hex]');
+  if (!b) return;
+  ball.color = b.dataset.hex;
+  ball.include = true;
+  syncBallControls();
+  save();
+});
+
 // Engraving options: letter size, cut depth, and which colour the cut gets.
 // With the 3D view open, changes re-cut the mesh after a short pause.
 let engraveTimer = 0;

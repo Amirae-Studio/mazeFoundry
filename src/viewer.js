@@ -125,7 +125,7 @@ export class Viewer {
         new THREE.MeshPhysicalMaterial({
           color: this.marbleColor(),
           roughness: 0.06,
-          transmission: 0.55,
+          transmission: this.marbleHex != null ? 0 : 0.55, // a printed ball is opaque
           thickness: marble.r * 1.6,
           ior: 1.5,
           clearcoat: 1,
@@ -177,7 +177,18 @@ export class Viewer {
 
   // marble reads as a neutral glass-ish tint of the body colour
   marbleColor() {
+    if (this.marbleHex != null) return this.marbleHex;
     return new THREE.Color(this.bodyColor).lerp(new THREE.Color(0xffffff), 0.45).getHex();
+  }
+
+  // a printed ball has its own filament colour; null = the default glass look
+  setMarbleColor(hex) {
+    this.marbleHex = hex;
+    if (!this.marbleMesh) return;
+    const m = this.marbleMesh.material;
+    m.color.setHex(this.marbleColor());
+    m.transmission = hex == null ? 0.55 : 0;
+    m.needsUpdate = true;
   }
 
   setColors(bodyHex, grooveHex) {

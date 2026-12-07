@@ -5,6 +5,20 @@
 // floor). Slicers expect Z-up with the build plate on XY, so every vertex is
 // written as (x, −z, y) — a proper rotation, so triangle winding is preserved.
 
+import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// The ball that rolls through the maze, as a printable solid sitting on the
+// bed (y from 0 to d). Welded so the sphere's seam and poles are closed.
+export function ballGeometry(d) {
+  const g = new THREE.SphereGeometry(d / 2, 64, 40);
+  g.deleteAttribute('uv');
+  g.deleteAttribute('normal');
+  const welded = mergeVertices(g, 1e-4);
+  welded.translate(0, d / 2, 0);
+  return welded;
+}
+
 const zUp = (pos, i) => [pos.getX(i), -pos.getZ(i), pos.getY(i)];
 
 // Binary STL, Z-up. Returns an ArrayBuffer.
@@ -46,12 +60,12 @@ const mtlName = (s) => s.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, ''
 // splitting body and grooves into separate objects would leave each half an
 // open, non-manifold shell in the slicer. With a single material every group
 // collapses onto it.
-export function toOBJ(geometry, materials, mtlFile = 'model.mtl') {
+export function toOBJ(geometry, materials, mtlFile = 'model.mtl', objectName = 'maze') {
   const pos = geometry.attributes.position;
   const index = geometry.index;
   const names = materials.map((m, i) => `${mtlName(m.role || `mat${i}`)}_${mtlName(m.name)}`);
 
-  const lines = ['# Maze Foundry', `mtllib ${mtlFile}`, 'o maze'];
+  const lines = ['# Maze Foundry', `mtllib ${mtlFile}`, `o ${objectName}`];
   for (let i = 0; i < pos.count; i++) {
     const [x, y, z] = zUp(pos, i);
     lines.push(`v ${num(x)} ${num(y)} ${num(z)}`);

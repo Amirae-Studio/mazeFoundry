@@ -37,16 +37,16 @@
       {
         "functionKey": "pro",
         "functionName": "Maze Foundry Pro",
-        "originPrice": 9000,
+        "originPrice": 14990,
         "originPriceDisplay": {
-          "amount": 9000,
+          "amount": 14990,
           "currency": "USD",
           "currencySign": "$"
         },
         "discountConfig": {
-          "discountPrice": 9000,
+          "discountPrice": 14990,
           "discountPriceDisplay": {
-            "amount": 9000,
+            "amount": 14990,
             "currency": "USD",
             "currencySign": "$"
           },
@@ -57,17 +57,17 @@
       {
         "functionKey": "commercial_eeee",
         "functionName": "Commercial License",
-        "originPrice": 49000,
+        "originPrice": 14990,
         "originPriceDisplay": {
-          "amount": 49000,
+          "amount": 14990,
           "currency": "USD",
           "currencySign": "$"
         },
         "permissionScope": "<p>Permission to sell physical prints of mazes you generate with Maze Foundry, in any quantity, online or in person.</p><ul><li>Covers every maze you export while you hold this license.</li><li>Does not cover reselling or sharing the digital files (STL / 3MF / OBJ).</li><li>Does not cover reselling the generator itself.</li></ul><p><strong>Attribution appreciated, not required.</strong></p>",
         "discountConfig": {
-          "discountPrice": 49000,
+          "discountPrice": 14990,
           "discountPriceDisplay": {
-            "amount": 49000,
+            "amount": 14990,
             "currency": "USD",
             "currencySign": "$"
           },
