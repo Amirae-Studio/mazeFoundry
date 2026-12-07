@@ -8,12 +8,11 @@ import { APP_ID, IN_MAKERLAB } from './env.js';
 let sdk = null;
 let readyPromise = null;
 
-// The one paid function point (MakerLab `function_key`): Tile builder,
-// shaped boards and text engraving. The commercial license is
-// `commercial_eeee`, which the host sells and enforces on its own.
-export const PRO_KEY = 'pro';
-// Reserved MakerLab key. Holding the commercial license includes Pro.
-export const COMMERCIAL_KEY = 'commercial_eeee';
+// The one paid plan: "Maze Foundry Pro". It is registered under MakerLab's
+// reserved commercial-license key, so a single purchase unlocks the Pro
+// features (Tile builder, shaped boards, engraving) AND carries the host's
+// commercial-use license.
+export const PRO_KEY = 'commercial_eeee';
 
 export function initMakerLab({ onStateChange, onPaymentChange } = {}) {
   if (!IN_MAKERLAB) return Promise.resolve(null);
@@ -99,8 +98,7 @@ export async function exportArtifacts(artifacts, extra = {}) {
 // real check is ensureAccess(), which the host verifies.
 export function isUnlocked(functionKey = PRO_KEY) {
   if (!IN_MAKERLAB) return true; // the standalone site has no paid features
-  const owns = (key) => { try { return isReady() && sdk.isUnlocked(key); } catch { return false; } };
-  return owns(functionKey) || (functionKey === PRO_KEY && owns(COMMERCIAL_KEY));
+  try { return isReady() && sdk.isUnlocked(functionKey); } catch { return false; }
 }
 
 // Ask the host for access before running a paid feature. Resolves true only
@@ -112,14 +110,8 @@ export async function ensureAccess(functionKey = PRO_KEY) {
     await toast(isReady() ? 'Purchases are not enabled for this app.' : 'Not connected to MakerLab — reload the page and try again.', 'error');
     return false;
   }
-  // a commercial-license holder gets Pro: have the host verify that license
-  // instead of asking them to buy Pro on top of it
-  let scope = functionKey;
   try {
-    if (functionKey === PRO_KEY && !sdk.isUnlocked(PRO_KEY) && sdk.isUnlocked(COMMERCIAL_KEY)) scope = COMMERCIAL_KEY;
-  } catch { /* fall back to the Pro key */ }
-  try {
-    await sdk.requestAccess(scope);
+    await sdk.requestAccess(functionKey);
     return true;
   } catch (err) {
     const code = err instanceof BridgeError ? err.code : null;

@@ -84,28 +84,50 @@ const RELS = `<?xml version="1.0" encoding="UTF-8"?>
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
-// materials: [{ name, hex }] indexed by group materialIndex
-export function export3MF(geometry, materials, title = 'Maze Foundry board') {
-  const pos = geometry.attributes.position;
-  const index = geometry.index;
+// materials: [{ name, hex }] indexed by group materialIndex.
+// extra: optional [{ geometry, material: { name, hex }, name }] — further
+// solids written as their own objects in the same file (the printed ball),
+// each in its own colour, so one download holds everything.
+export function export3MF(geometry, materials, title = 'Maze Foundry board', extra = []) {
+  const allMaterials = [...materials, ...extra.map((e) => e.material)];
 
-  const verts = new Array(pos.count);
-  for (let i = 0; i < pos.count; i++) {
-    // three.js Y-up → 3MF Z-up: (x, y, z) → (x, −z, y)
-    verts[i] = `<vertex x="${pos.getX(i).toFixed(2)}" y="${(-pos.getZ(i)).toFixed(2)}" z="${pos.getY(i).toFixed(2)}"/>`;
-  }
-
-  const tris = [];
-  for (const grp of geometry.groups) {
-    // single-material export: every triangle uses the object default material
-    const mat = Math.min(grp.materialIndex, materials.length - 1);
-    const attr = mat === 0 ? '' : ` pid="1" p1="${mat}"`;
-    for (let i = grp.start; i < grp.start + grp.count; i += 3) {
-      tris.push(`<triangle v1="${index.getX(i)}" v2="${index.getX(i + 1)}" v3="${index.getX(i + 2)}"${attr}/>`);
+  const meshXml = (geo, triAttr) => {
+    const pos = geo.attributes.position;
+    const index = geo.index;
+    const verts = new Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      // three.js Y-up → 3MF Z-up: (x, y, z) → (x, −z, y)
+      verts[i] = `<vertex x="${pos.getX(i).toFixed(2)}" y="${(-pos.getZ(i)).toFixed(2)}" z="${pos.getY(i).toFixed(2)}"/>`;
     }
-  }
+    const tris = [];
+    const groups = geo.groups.length ? geo.groups : [{ start: 0, count: index.count, materialIndex: 0 }];
+    for (const grp of groups) {
+      const attr = triAttr(grp.materialIndex ?? 0);
+      for (let i = grp.start; i < grp.start + grp.count; i += 3) {
+        tris.push(`<triangle v1="${index.getX(i)}" v2="${index.getX(i + 1)}" v3="${index.getX(i + 2)}"${attr}/>`);
+      }
+    }
+    return `   <mesh>
+    <vertices>
+${verts.join('\n')}
+    </vertices>
+    <triangles>
+${tris.join('\n')}
+    </triangles>
+   </mesh>`;
+  };
 
-  const bases = materials
+  // single-material export: every triangle uses the object default material
+  const boardXml = meshXml(geometry, (m) => {
+    const mat = Math.min(m, materials.length - 1);
+    return mat === 0 ? '' : ` pid="1" p1="${mat}"`;
+  });
+  const extraXml = extra.map((e, i) =>
+    `  <object id="${3 + i}" type="model" name="${esc(e.name ?? 'part')}" pid="1" pindex="${materials.length + i}">
+${meshXml(e.geometry, () => '')}
+  </object>`).join('\n');
+
+  const bases = allMaterials
     .map((m) => `<base name="${esc(m.name)}" displaycolor="${m.hex.toUpperCase()}FF"/>`)
     .join('\n   ');
 
@@ -117,19 +139,14 @@ export function export3MF(geometry, materials, title = 'Maze Foundry board') {
   <basematerials id="1">
    ${bases}
   </basematerials>
-  <object id="2" type="model" pid="1" pindex="0">
-   <mesh>
-    <vertices>
-${verts.join('\n')}
-    </vertices>
-    <triangles>
-${tris.join('\n')}
-    </triangles>
-   </mesh>
+  <object id="2" type="model" name="maze" pid="1" pindex="0">
+${boardXml}
   </object>
+${extraXml}
  </resources>
  <build>
   <item objectid="2"/>
+${extra.map((_, i) => `  <item objectid="${3 + i}"/>`).join('\n')}
  </build>
 </model>`;
 

@@ -21,8 +21,29 @@ export function ballGeometry(d) {
 
 const zUp = (pos, i) => [pos.getX(i), -pos.getZ(i), pos.getY(i)];
 
-// Binary STL, Z-up. Returns an ArrayBuffer.
+// Where the ball goes when it shares a file with the board: on the bed,
+// 10 mm clear of the board's right-hand edge. Returns a moved copy.
+export function ballBeside(ball, board) {
+  board.computeBoundingBox();
+  ball.computeBoundingBox();
+  const g = ball.clone();
+  g.translate(board.boundingBox.max.x + 10 - ball.boundingBox.min.x, 0, 0);
+  return g;
+}
+
+// Binary STL, Z-up. Returns an ArrayBuffer. Pass an array to write several
+// solids into one file (slicers can split them back into objects).
 export function toSTL(geometry) {
+  if (Array.isArray(geometry)) {
+    const parts = geometry.map((g) => new Uint8Array(toSTL(g)));
+    const count = parts.reduce((n, p) => n + new DataView(p.buffer).getUint32(80, true), 0);
+    const out = new Uint8Array(84 + count * 50);
+    out.set(parts[0].subarray(0, 80));
+    new DataView(out.buffer).setUint32(80, count, true);
+    let o = 84;
+    for (const p of parts) { out.set(p.subarray(84), o); o += p.length - 84; }
+    return out.buffer;
+  }
   const pos = geometry.attributes.position;
   const index = geometry.index;
   const triCount = (index ? index.count : pos.count) / 3;

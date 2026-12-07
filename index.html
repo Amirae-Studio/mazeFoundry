@@ -260,7 +260,7 @@
               <i data-lucide="a-large-small" class="slider-icon"></i>
               <span class="slider-label">Text size</span>
               <span class="slider-value mono"></span>
-              <input type="range" min="4" max="40" step="1" aria-label="Text size" />
+              <input type="range" min="3" max="20" step="0.5" aria-label="Text size" />
             </label>
             <button type="button" class="slider-reset" title="Reset to default" aria-label="Reset text size"><i data-lucide="rotate-ccw"></i></button>
           </div>
@@ -273,13 +273,20 @@
             </label>
             <button type="button" class="slider-reset" title="Reset to default" aria-label="Reset cut depth"><i data-lucide="rotate-ccw"></i></button>
           </div>
+          <div class="opt-label">Which side</div>
+          <div class="segmented" id="engraveSideSeg">
+            <button type="button" data-v="front">Front</button>
+            <button type="button" data-v="right">Right</button>
+            <button type="button" data-v="back">Back</button>
+            <button type="button" data-v="left">Left</button>
+          </div>
           <div class="opt-label">Text colour</div>
           <div class="segmented" id="engraveColorSeg">
             <button type="button" data-v="accent"><span class="seg-chip" id="engChipAccent"></span>2nd colour</button>
             <button type="button" data-v="base"><span class="seg-chip" id="engChipBase"></span>Base colour</button>
           </div>
         </div>
-        <div class="slot-note mono">Cut into the underside of the base · mirrored, so it reads right when you turn the maze over</div>
+        <div class="slot-note mono">Cut into the outer side wall you pick · boards with no flat side there (circle, heart) get it underneath</div>
       </div>
 
       <div class="ball-block">

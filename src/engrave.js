@@ -3,13 +3,13 @@ import ClipperLib from 'clipper-lib';
 import { Font } from 'three/addons/loaders/FontLoader.js';
 import { splitAtVertices, dropCollinear, pointInRing } from './labround.js';
 
-// Text engraving (Pro): debosses a line of text into the UNDERSIDE of a
-// finished board — the only face of a maze that isn't busy. The text is
-// mirrored, so it reads correctly when the board is turned over.
+// Text engraving (Pro): debosses a line of text into a flat outer face of a
+// finished board — one of its four sides, or the underside as a fallback.
 //
-// Works on any mesh whose underside is flat at y = 0: the bottom faces are
-// lifted out, re-cut with the letters as holes, and each letter gets a
-// shallow recess (roof + side walls) so the solid stays closed and manifold.
+// The cutter (engraveFlat) works on a face lying flat at y = 0 looking down:
+// the face's triangles are lifted out, re-cut with the letters as holes, and
+// each letter gets a shallow recess (roof + side walls) so the solid stays
+// closed and manifold. Seen from outside, the text reads the right way round.
 
 const C = ClipperLib;
 const SCALE = 1000; // clipper works on integers: µm
@@ -17,13 +17,15 @@ export const ENGRAVE_MAX = 40;
 const MARGIN = 2;   // mm kept clear of the board edge and of through-holes
 const DEPTH = 0.6;  // mm — three 0.2 mm layers
 // user-adjustable ranges (the sliders in the Appearance panel)
-export const ENGRAVE_DEFAULTS = { size: 12, depth: 0.6, accent: true };
-export const ENGRAVE_LIMITS = { size: [4, 40], depth: [0.2, 2] };
+export const ENGRAVE_DEFAULTS = { size: 8, depth: 0.6, accent: true, side: 'front' };
+export const ENGRAVE_SIDES = ['front', 'right', 'back', 'left'];
+export const ENGRAVE_LIMITS = { size: [3, 20], depth: [0.2, 2] };
 const clampTo = (v, [lo, hi], d) => (Number.isFinite(+v) ? Math.max(lo, Math.min(hi, +v)) : d);
 export const normalizeEngrave = (o = {}) => ({
   size: clampTo(o.size, ENGRAVE_LIMITS.size, ENGRAVE_DEFAULTS.size),
   depth: clampTo(o.depth, ENGRAVE_LIMITS.depth, ENGRAVE_DEFAULTS.depth),
   accent: o.accent !== false,
+  side: ENGRAVE_SIDES.includes(o.side) ? o.side : ENGRAVE_DEFAULTS.side,
 });
 
 const toPath = (pts) => pts.map(([x, z]) => ({ X: Math.round(x * SCALE), Y: Math.round(z * SCALE) }));
@@ -61,8 +63,68 @@ export const cleanEngraveText = (s) =>
 // opts: minSolid — thinnest solid above the underside (mm); size — letter
 // height in mm; depth — how far the text is cut in; accent — paint the cut
 // in the second colour (true) or leave it the base colour (false).
+//
+// engraveBase() cuts the text into one of the board's flat SIDE faces. It
+// turns the mesh so that side lies where the underside normally is, runs the
+// same flat cutter, and turns the result back. A board with no flat face on
+// that side (a circle, the point of a star) gets the text underneath instead.
+const OUT = { front: [0, 0, 1], back: [0, 0, -1], right: [1, 0, 0], left: [-1, 0, 0] };
+
+function turned(geometry, n, back) {
+  // x′ = e·v, y′ = d − n·v, z′ = −y   (e = n × up), so the face's outward
+  // normal points down, world "up" is the top of the text
+  const e = [-n[2], 0, n[0]];
+  const src = geometry.attributes.position;
+  const out = new Float32Array(src.count * 3);
+  let d = back?.d;
+  if (d === undefined) {
+    d = -Infinity;
+    for (let i = 0; i < src.count; i++) d = Math.max(d, n[0] * src.getX(i) + n[2] * src.getZ(i));
+  }
+  for (let i = 0; i < src.count; i++) {
+    const x = src.getX(i), y = src.getY(i), z = src.getZ(i);
+    if (!back) {
+      out[i * 3] = e[0] * x + e[2] * z;
+      // offset outlines wobble by up to the arc tolerance (20 µm): pull the face truly flat
+      const h = d - (n[0] * x + n[2] * z);
+      out[i * 3 + 1] = h < 0.03 ? 0 : h;
+      out[i * 3 + 2] = -y;
+    } else {
+      // inverse: v = e·x′ + n·(d − y′) + up·(−z′)
+      out[i * 3] = e[0] * x + n[0] * (d - y);
+      out[i * 3 + 1] = -z;
+      out[i * 3 + 2] = e[2] * x + n[2] * (d - y);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  g.setIndex(Array.from(geometry.index.array));
+  for (const grp of geometry.groups) g.addGroup(grp.start, grp.count, grp.materialIndex);
+  return { geometry: g, d };
+}
+
+// opts: side — 'front' | 'right' | 'back' | 'left'; sideSolid — solid depth
+// behind a side face (mm); minSolid — thinnest floor above the underside;
+// size / depth / accent as in engraveFlat.
 export function engraveBase(geometry, rawText, fontData, opts = {}) {
-  const { minSolid = Infinity } = opts;
+  if (!cleanEngraveText(rawText).trim() || !geometry.index) return { geometry, note: '' };
+  const side = ENGRAVE_SIDES.includes(opts.side) ? opts.side : ENGRAVE_DEFAULTS.side;
+  const n = OUT[side];
+  const t = turned(geometry, n);
+  const r = engraveFlat(t.geometry, rawText, fontData, { ...opts, minSolid: opts.sideSolid ?? 4, where: `on the ${side} side`, face: true });
+  if (r.geometry !== t.geometry) {
+    const back = turned(r.geometry, n, { d: t.d }).geometry;
+    back.computeVertexNormals();
+    return { geometry: back, note: r.note };
+  }
+  const under = engraveFlat(geometry, rawText, fontData, { ...opts, where: 'underneath' });
+  return under.geometry !== geometry
+    ? { geometry: under.geometry, note: `no flat ${side} side on this board — ${under.note}` }
+    : { geometry, note: r.note || under.note };
+}
+
+function engraveFlat(geometry, rawText, fontData, opts = {}) {
+  const { minSolid = Infinity, where = 'underneath', face = false } = opts;
   const want = normalizeEngrave(opts);
   const text = cleanEngraveText(rawText).trim();
   if (!text) return { geometry, note: '' };
@@ -90,7 +152,7 @@ export function engraveBase(geometry, rawText, fontData, opts = {}) {
     if (Math.abs(pos.getY(a)) > 1e-5 || Math.abs(pos.getY(b)) > 1e-5 || Math.abs(pos.getY(c)) > 1e-5) continue;
     bottom.push({ tri: i, n: [nodeOf(a), nodeOf(b), nodeOf(c)] });
   }
-  if (!bottom.length) return { geometry, note: 'engraving skipped' };
+  if (!bottom.length) return { geometry, note: 'engraving skipped (no face)' };
 
   // handles and other add-ons have undersides of their own: keep only the
   // biggest connected patch (the board)
@@ -128,7 +190,7 @@ export function engraveBase(geometry, rawText, fontData, opts = {}) {
     for (let k = 0; k < 3; k++) {
       const a = n[k], b = n[(k + 1) % 3];
       if (count.get(ekey(a, b)) !== 1) continue;
-      if (next.has(a)) return { geometry, note: 'engraving skipped' }; // pinched outline
+      if (next.has(a)) return { geometry, note: 'engraving skipped (pinch)' }; // pinched outline
       next.set(a, b);
     }
   }
@@ -139,7 +201,7 @@ export function engraveBase(geometry, rawText, fontData, opts = {}) {
     const loop = [];
     let v = start;
     while (v !== undefined && !seen.has(v)) { seen.add(v); loop.push(nodeXZ[v]); v = next.get(v); }
-    if (v !== start || loop.length < 3) return { geometry, note: 'engraving skipped' };
+    if (v !== start || loop.length < 3) return { geometry, note: 'engraving skipped (loop)' };
     loops.push(loop);
   }
 
@@ -177,7 +239,11 @@ export function engraveBase(geometry, rawText, fontData, opts = {}) {
   }
   const tw = tx1 - tx0 || 1, th = ty1 - ty0 || 1;
   // asked-for letter height, shrunk if the line would not fit on the board
-  const k = Math.min(want.size / th, ((x1 - x0) * 0.9) / tw, ((z1 - z0) * 0.6) / th);
+  // a side face is a low strip: use all of it but the safety margin
+  const roomW = face ? x1 - x0 - 2 * MARGIN - 1 : (x1 - x0) * 0.9;
+  const roomH = face ? z1 - z0 - 2 * MARGIN - 0.6 : (z1 - z0) * 0.6;
+  if (!(roomW > 0 && roomH > 0)) return { geometry, note: 'engraving skipped — no room for the text' };
+  const k = Math.min(want.size / th, roomW / tw, roomH / th);
   if (k * th < 2.5) return { geometry, note: 'engraving skipped — the text is too long for this board' };
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
   const tcx = (tx0 + tx1) / 2, tcy = (ty0 + ty1) / 2;
@@ -196,7 +262,7 @@ export function engraveBase(geometry, rawText, fontData, opts = {}) {
   co.AddPaths([board.outer, ...board.holes].map((r) => toPath(r)), C.JoinType.jtRound, C.EndType.etClosedPolygon);
   const safe = new C.Paths();
   co.Execute(safe, -MARGIN * SCALE);
-  if (!safe.length) return { geometry, note: 'engraving skipped' };
+  if (!safe.length) return { geometry, note: 'engraving skipped (no room)' };
   const cut = bool(C.ClipType.ctIntersection, glyphRings.map((r) => toPath(r.map(place))), safe, C.PolyFillType.pftEvenOdd);
   // grow by a hair: strokes that only touch at a point would otherwise
   // leave a non-manifold edge
@@ -315,6 +381,6 @@ export function engraveBase(geometry, rawText, fontData, opts = {}) {
   const capped = depth < want.depth - 0.001 ? ` (base allows ${depth} mm)` : '';
   return {
     geometry: out,
-    note: `“${text}” engraved underneath · letters ${+(k * th).toFixed(1)} mm${shrunk} · ${depth} mm deep${capped}`,
+    note: `“${text}” engraved ${where} · letters ${+(k * th).toFixed(1)} mm${shrunk} · ${depth} mm deep${capped}`,
   };
 }

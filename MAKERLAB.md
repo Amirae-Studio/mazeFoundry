@@ -60,22 +60,22 @@ from `makerlab/config.json`, so CSP mistakes show up locally.
 - [ ] `npm run build`, then upload `dist/` on the Generator Management Platform
 - [ ] Try export (3MF + STL) in MakerLab's online preview environment
 
-## Paid features (Pro + commercial license)
+## Paid plan (one plan: Pro = commercial license)
 
-Generator type: **partial buyout**. Two function points — register both in the MakerLab console with exactly these keys (prices in the config are ×1000):
+Generator type: **partial buyout**, with a single function point. Register it in the MakerLab console with exactly this key (prices in the config are ×1000):
 
-| functionKey | Name | Price | What it unlocks |
+| functionKey | Name | Price | What it gives |
 | --- | --- | --- | --- |
-| `pro` | Maze Foundry Pro | $14.99 (`14990`) | Tile builder, custom board shapes (heart / hexagon / star / shield / uploaded SVG), text engraving on the underside |
-| `commercial_eeee` | Commercial License | $14.99 (`14990`) | Reserved MakerLab key — sold and enforced by the host; licence text is the `permissionScope` HTML in `makerlab/config.json` |
+| `commercial_eeee` | Maze Foundry Pro | $14.99 (`14990`) | Tile builder, custom board shapes (heart / hexagon / star / shield / uploaded SVG), text engraving on a side wall, **and** the commercial-use license (text = `permissionScope` in `makerlab/config.json`) |
 
-How the app uses them:
+`commercial_eeee` is MakerLab's reserved commercial-license key, so the host shows the purchase as "Commercial Use" and enforces the license itself. There is no separate `pro` key any more.
 
-- The Labyrinth (square / circle) stays free. Designing and previewing Pro features is free too.
-- `ensureAccess('pro')` (`src/makerlab.js` → `sdk.requestAccess`) runs before every **Generate** of a Pro design and again before **Export** of a Pro mesh. A cancelled payment is silent; nothing is ever unlocked in a `catch`.
-- Owning `commercial_eeee` includes Pro: the badges show unlocked and `ensureAccess` has the host verify the commercial license instead of asking for `pro`.
-- The optional ball is free: MakerLab 3MF exports send it as a second OBJ plate (`buffer: [board, ball]`, supports on for that plate); STL exports send it as a second artifact.
-- PRO badges and the "Get Pro" button are display only: they read `sdk.isUnlocked('pro')` after `init()` and on `onPaymentChange`. The app keeps no paid flag of its own.
+How the app uses it:
+
+- The Labyrinth (square / circle) and the optional printed ball stay free. Designing and previewing Pro features is free too.
+- `ensureAccess()` (`src/makerlab.js` → `sdk.requestAccess('commercial_eeee')`) runs before every **Generate** of a Pro design and again before **Export** of a Pro mesh. A cancelled payment is silent; nothing is ever unlocked in a `catch`.
+- PRO badges and the "Get Pro" button are display only: they read `sdk.isUnlocked('commercial_eeee')` after `init()` and on `onPaymentChange`. The app keeps no paid flag of its own.
 - The standalone site (outside MakerLab) has no paid tier; badges are hidden there.
+- Ball: MakerLab 3MF exports send it as a second OBJ plate (`buffer: [board, ball]`, supports on for that plate); STL exports send it as a second artifact. The standalone site puts it in the same file, beside the board.
 - `discountConfig` in `makerlab/config.json` is an expired, same-price placeholder: the local host simulator crashes without one. Leave discounts out in the real console unless you want one.
 - The local simulator grants `requestAccess` straight away (no real payment); reload the host page to get back to the unpaid state.

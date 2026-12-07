@@ -21,13 +21,14 @@ import { SHAPE_PRESETS, PRO_SHAPES } from './shapes.js';
 export const LAB_DEFAULTS = {
   shape: 'rect',   // 'rect' | 'circle' | Pro outlines: 'heart' | 'hexagon' | 'star' | 'shield' | 'custom'
   shapePts: null,  // normalised outline for shape 'custom' (from an uploaded SVG)
-  cols: 12,
-  rows: 12,
-  rings: 7,
+  cols: 10,
+  rows: 10,
+  rings: 5,
   style: 'winding', // 'winding' (long corridors) | 'branchy' (many short dead ends)
   loops: 0,         // % of dead ends opened into loops (shortcuts)
   holes: 6,         // trap holes beside the solution path
-  marbleD: 10,
+  boardSize: 150,   // mm across the longest side; the ball is sized to make it fit
+  marbleD: 10,      // derived from boardSize (see buildLabyrinth)
   wallH: 12,
   wallT: 2,
   floorT: 3,
@@ -54,6 +55,7 @@ export function normalizeLab(lab) {
     style: lab.style === 'branchy' ? 'branchy' : 'winding',
     loops: clamp(n(lab.loops, L.loops), 0, 60),
     holes: Math.round(clamp(n(lab.holes, L.holes), 0, 60)),
+    boardSize: clamp(n(lab.boardSize, L.boardSize), 60, 300),
     marbleD: clamp(n(lab.marbleD, L.marbleD), 4, 30),
     wallH: clamp(n(lab.wallH, L.wallH), 3, 60),
     wallT: clamp(n(lab.wallT, L.wallT), 1.2, 8),
@@ -185,7 +187,23 @@ function placeHoles(links, onPath, start, goal, count, rng) {
 }
 
 // ── build the maze + its block layout ──
+// The board is built to a fixed outer size (`boardSize`, mm across its longest
+// side). Size grows in a straight line with the ball diameter, so two trial
+// builds give the diameter that lands exactly on the target. The ball is
+// kept between 4 and 30 mm: a board with very many (or very few) cells for
+// its size ends up a little larger (or smaller) than asked — `fitMiss`.
 export function buildLabyrinth(input) {
+  const lab = normalizeLab(input);
+  const span = (m) => { const s = buildAt({ ...lab, marbleD: m }).size; return Math.max(s.w, s.d); };
+  const a = span(6), b = span(16);
+  const exact = b > a ? 6 + ((lab.boardSize - a) * 10) / (b - a) : lab.marbleD;
+  const marbleD = clamp(exact, 4, 30);
+  const model = buildAt({ ...lab, marbleD });
+  model.fitMiss = Math.abs(exact - marbleD) > 1e-6;
+  return model;
+}
+
+function buildAt(input) {
   const lab = normalizeLab(input);
   const spec = labSpec(lab);
   const rng = mulberry32(lab.seed * 2654435761);

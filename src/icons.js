@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Hash,
   Type,
+  Ruler,
   ALargeSmall,
   ArrowDownToLine,
 } from 'lucide';
@@ -32,7 +33,7 @@ export function refreshIcons() {
     icons: {
       PencilRuler, Globe, LibraryBig, CloudUpload, Lock, Heart, Trash2, FolderOpen,
       Columns3, Rows3, Target, CircleDot, Repeat, Circle, MoveVertical, MoveHorizontal,
-      Layers, Dices, RotateCcw, Hash, Type, ALargeSmall, ArrowDownToLine,
+      Layers, Dices, RotateCcw, Hash, Type, Ruler, ALargeSmall, ArrowDownToLine,
     },
   });
 }

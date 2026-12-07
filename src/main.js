@@ -6,7 +6,7 @@ import { buildMazeMesh } from './mesh.js';
 import { LAB_DEFAULTS, normalizeLab, buildLabyrinth, buildLabyrinthMesh, drawLabyrinth } from './labyrinth.js';
 import { Viewer } from './viewer.js';
 import { export3MF } from './export3mf.js';
-import { toSTL, toOBJ, downloadBlob, ballGeometry } from './exporters.js';
+import { toSTL, toOBJ, downloadBlob, ballGeometry, ballBeside } from './exporters.js';
 import { drawXSection } from './xsection.js';
 import { auth } from './auth.js';
 import { isConfigured } from './supabase.js';
@@ -298,10 +298,11 @@ async function proAllowed() {
   if (!IN_MAKERLAB || !proNeeds().length) return true;
   return ensureAccess();
 }
-function withEngraving(geometry, minSolid) {
+// minSolid: thinnest floor above the underside; sideSolid: solid behind a side face
+function withEngraving(geometry, minSolid, sideSolid) {
   if (!engraveText.trim()) return { geometry, note: '' };
   try {
-    const r = engraveBase(geometry, engraveText, engraveFont, { ...engraveOpts, minSolid });
+    const r = engraveBase(geometry, engraveText, engraveFont, { ...engraveOpts, minSolid, sideSolid });
     return { geometry: r.geometry, note: r.note ? ` · ${r.note}` : '' };
   } catch (err) {
     console.error('[engrave]', err);
@@ -323,7 +324,7 @@ generateBtn.addEventListener('click', async () => {
   const params = readParams();
   const built = buildMazeMesh(editor.cells, params);
   const { marble, handles, stats } = built;
-  const engraved = withEngraving(built.geometry, params.baseH - stats.g);
+  const engraved = withEngraving(built.geometry, params.baseH - stats.g, Math.max(1.2, params.cellMM / 2 - stats.halfW));
   const geometry = engraved.geometry;
   const keepView = !$('viewerView').hidden; // re-cut in place: don't move the camera
   viewer.show(geometry, marble);
@@ -410,22 +411,21 @@ async function exportViaMakerLab(format) {
 $('exportBtn').addEventListener('click', gated(() => {
   if (!viewer.exportGeometry) return;
   if (IN_MAKERLAB) { exportViaMakerLab('stl'); return; }
-  downloadBlob(new Blob([toSTL(viewer.exportGeometry)], { type: 'model/stl' }), `${exportBaseName()}.stl`);
-  if (ball.include) {
-    setTimeout(() => downloadBlob(new Blob([toSTL(ballGeometry(ballDiameter()))], { type: 'model/stl' }), `${exportBaseName()}-ball.stl`), 400);
-  }
+  // one file: the ball sits on the bed beside the board
+  const solids = ball.include
+    ? [viewer.exportGeometry, ballBeside(ballGeometry(ballDiameter()), viewer.exportGeometry)]
+    : viewer.exportGeometry;
+  downloadBlob(new Blob([toSTL(solids)], { type: 'model/stl' }), `${exportBaseName()}.stl`);
 }));
 
 $('export3mfBtn').addEventListener('click', gated(() => {
   if (!viewer.exportGeometry) return;
   if (IN_MAKERLAB) { exportViaMakerLab('3mf'); return; }
-  downloadBlob(export3MF(viewer.exportGeometry, exportMaterials()), `${exportBaseName()}.3mf`);
-  if (ball.include) {
-    // the standalone 3MF is single-plate, so the ball is a second file
-    const g = ballGeometry(ballDiameter());
-    g.addGroup(0, g.index.count, 0);
-    setTimeout(() => downloadBlob(export3MF(g, [ballMaterial()], 'Maze Foundry ball'), `${exportBaseName()}-ball.3mf`), 400);
-  }
+  // one file: the ball is a second object beside the board, in its own colour
+  const extra = ball.include
+    ? [{ geometry: ballBeside(ballGeometry(ballDiameter()), viewer.exportGeometry), material: ballMaterial(), name: 'ball' }]
+    : [];
+  downloadBlob(export3MF(viewer.exportGeometry, exportMaterials(), 'Maze Foundry board', extra), `${exportBaseName()}.3mf`);
 }));
 
 // ── account UI + unlock modal ──
@@ -811,7 +811,8 @@ const LAB_SLIDERS = [
     title: 'Holes beside the solution path — miss the turn and the marble drops' },
   { key: 'loops', group: 'play', label: 'Loops', icon: 'repeat', min: 0, max: 60, step: 5, unit: '%',
     title: 'Share of dead ends opened into loops' },
-  { key: 'marbleD', group: 'dims', label: 'Marble Ø', icon: 'circle', min: 4, max: 30, step: 0.5, unit: 'mm' },
+  { key: 'boardSize', group: 'dims', label: 'Board size', icon: 'ruler', min: 80, max: 300, step: 5, unit: 'mm',
+    title: 'Outer size across the longest side — the ball is sized to fit' },
   { key: 'wallH', group: 'dims', label: 'Wall height', icon: 'move-vertical', min: 3, max: 60, step: 0.5, unit: 'mm' },
   { key: 'wallT', group: 'dims', label: 'Wall thick', icon: 'move-horizontal', min: 1.2, max: 8, step: 0.1, unit: 'mm' },
   { key: 'floorT', group: 'dims', label: 'Floor', icon: 'layers', min: 1.6, max: 12, step: 0.5, unit: 'mm' },
@@ -904,6 +905,8 @@ function regenLab() {
   lab = normalizeLab(lab);
   syncLabControls();
   labModel = buildLabyrinth(lab);
+  lab.marbleD = labModel.lab.marbleD; // the ball size that makes the board fit
+  syncBallControls();
   drawLabPreview();
   updateLabNote();
   save();
@@ -939,7 +942,8 @@ function updateLabNote() {
   issuesBadge.hidden = true;
   $('labHint').textContent = m.shapeFailed
     ? 'That outline is too small to hold a maze — add columns / rows. Showing a square board for now.'
-    : `corridor ${m.spec.corridor.toFixed(1)} mm (marble + 2.4) · rim ${m.spec.rimT} mm`;
+    : `ball Ø ${m.lab.marbleD.toFixed(1)} mm · corridor ${m.spec.corridor.toFixed(1)} mm · rim ${m.spec.rimT} mm` +
+      (m.fitMiss ? ` · can’t reach ${lab.boardSize} mm with this many cells — change columns / rows` : '');
 }
 
 $('labShapeSeg').addEventListener('click', (e) => {
@@ -983,8 +987,8 @@ function syncBallControls() {
   $('ballSwatches').classList.toggle('is-off', !ball.include);
   for (const b of $('ballSwatches').children) b.classList.toggle('on', b.dataset.hex === ball.color);
   $('ballNote').textContent = ball.include
-    ? `${ballName()} ball, Ø ${ballDiameter()} mm · comes on its own plate in the download`
-    : 'Comes on its own plate in the download · same size as Marble Ø';
+    ? `${ballName()} ball, Ø ${+ballDiameter().toFixed(1)} mm · ${IN_MAKERLAB ? 'comes on its own plate in the download' : 'in the same file, beside the board'}`
+    : IN_MAKERLAB ? 'Comes on its own plate in the download' : 'Comes in the same file, beside the board';
   // the 3D marble shows the printed colour; otherwise it stays a glass marble
   viewer.setMarbleColor(ball.include ? hexToNum(ball.color) : null);
 }
@@ -1020,6 +1024,7 @@ function syncEngraveControls() {
     row.classList.toggle('is-default', v === ENGRAVE_DEFAULTS[key]);
   }
   for (const b of $('engraveColorSeg').children) b.classList.toggle('on', (b.dataset.v === 'accent') === engraveOpts.accent);
+  for (const b of $('engraveSideSeg').children) b.classList.toggle('on', b.dataset.v === engraveOpts.side);
   $('engChipAccent').style.background = grooveFil.hex;
   $('engChipBase').style.background = bodyFil.hex;
   $('engraveOpts').classList.toggle('is-empty', !engraveText.trim());
@@ -1035,6 +1040,12 @@ for (const row of $('engraveOpts').querySelectorAll('[data-eng]')) {
     engraveChanged();
   });
 }
+$('engraveSideSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  engraveOpts.side = b.dataset.v;
+  engraveChanged();
+});
 $('engraveColorSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
   if (!b) return;
@@ -1077,14 +1088,14 @@ function generateLab() {
   if (!labModel) regenLab();
   const built = buildLabyrinthMesh(labModel);
   const { marble } = built;
-  const engraved = withEngraving(built.geometry, lab.floorT - labModel.spec.pocketD);
+  const engraved = withEngraving(built.geometry, lab.floorT - labModel.spec.pocketD, labModel.spec.rimT);
   const geometry = engraved.geometry;
   const keepView = !$('viewerView').hidden; // re-cut in place: don't move the camera
   viewer.show(geometry, marble);
   showView('viewer');
   const tris = geometry.index.count / 3;
   $('viewerInfo').textContent =
-    `${$('boardDims').textContent} · marble Ø ${lab.marbleD} mm · ${labModel.holes.size} trap holes${engraved.note} · ` +
+    `${$('boardDims').textContent} · ball Ø ${lab.marbleD.toFixed(1)} mm · ${labModel.holes.size} trap holes${engraved.note} · ` +
     `${tris.toLocaleString()} triangles · drag to orbit`;
   if (!keepView) viewer.fit();
 }
