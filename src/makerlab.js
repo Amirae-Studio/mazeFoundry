@@ -8,11 +8,12 @@ import { APP_ID, IN_MAKERLAB } from './env.js';
 let sdk = null;
 let readyPromise = null;
 
-// The one paid plan: "Maze Foundry Pro". It is registered under MakerLab's
-// reserved commercial-license key, so a single purchase unlocks the Pro
-// features (Tile builder, shaped boards, engraving) AND carries the host's
-// commercial-use license.
-export const PRO_KEY = 'commercial_eeee';
+// The paid function point for the Pro features (Tile builder, shaped boards,
+// engraving). MakerLab registers it as `<appId>:pro`; the SDK takes the short
+// suffix. The commercial license is the separate reserved key
+// `commercial_eeee`: the host sells and enforces it, it unlocks no feature,
+// and the app must never use it as a feature gate (MakerLab review rule).
+export const PRO_KEY = 'pro';
 
 export function initMakerLab({ onStateChange, onPaymentChange } = {}) {
   if (!IN_MAKERLAB) return Promise.resolve(null);

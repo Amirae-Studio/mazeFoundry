@@ -35,25 +35,45 @@
   "priceInfo": {
     "functions": [
       {
-        "functionKey": "commercial_eeee",
+        "functionKey": "pro",
         "functionName": "Maze Foundry Pro",
-        "originPrice": 14990,
+        "originPrice": 6990,
         "originPriceDisplay": {
-          "amount": 14990,
+          "amount": 6990,
           "currency": "USD",
           "currencySign": "$"
         },
-        "permissionScope": "<p><strong>Maze Foundry Pro</strong> — one purchase, everything included.</p><ul><li>Unlocks the Tile builder, custom board shapes (heart, hexagon, star, shield, your own SVG) and text engraving.</li><li>Permission to sell physical prints of mazes you generate with Maze Foundry, in any quantity, online or in person.</li><li>Does not cover reselling or sharing the digital files (STL / 3MF / OBJ), or reselling the generator itself.</li></ul><p><strong>Attribution appreciated, not required.</strong></p>",
         "discountConfig": {
-          "discountPrice": 14990,
+          "discountPrice": 6990,
           "discountPriceDisplay": {
-            "amount": 14990,
+            "amount": 6990,
             "currency": "USD",
             "currencySign": "$"
           },
           "startTime": 1700000000,
           "endTime": 1700000001
         }
+      },
+      {
+        "functionKey": "commercial_eeee",
+        "functionName": "Commercial License",
+        "originPrice": 19990,
+        "originPriceDisplay": {
+          "amount": 19990,
+          "currency": "USD",
+          "currencySign": "$"
+        },
+        "discountConfig": {
+          "discountPrice": 19990,
+          "discountPriceDisplay": {
+            "amount": 19990,
+            "currency": "USD",
+            "currencySign": "$"
+          },
+          "startTime": 1700000000,
+          "endTime": 1700000001
+        },
+        "permissionScope": "<p>Permission to sell physical prints of mazes you generate with Maze Foundry, in any quantity, online or in person.</p><ul><li>Covers every maze you export while you hold this license.</li><li>Does not cover reselling or sharing the digital files (STL / 3MF / OBJ).</li><li>Does not cover reselling the generator itself.</li></ul><p><strong>Attribution appreciated, not required.</strong></p>"
       }
     ]
   }

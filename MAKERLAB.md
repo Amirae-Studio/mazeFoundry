@@ -60,22 +60,58 @@ from `makerlab/config.json`, so CSP mistakes show up locally.
 - [ ] `npm run build`, then upload `dist/` on the Generator Management Platform
 - [ ] Try export (3MF + STL) in MakerLab's online preview environment
 
-## Paid plan (one plan: Pro = commercial license)
+## Paid features (Pro + commercial license)
 
-Generator type: **partial buyout**, with a single function point. Register it in the MakerLab console with exactly this key (prices in the config are ×1000):
+Generator type: **partial buyout**. Two separate paid items (prices in the config are ×1000):
 
 | functionKey | Name | Price | What it gives |
 | --- | --- | --- | --- |
-| `commercial_eeee` | Maze Foundry Pro | $14.99 (`14990`) | Tile builder, custom board shapes (heart / hexagon / star / shield / uploaded SVG), text engraving on a side wall, **and** the commercial-use license (text = `permissionScope` in `makerlab/config.json`) |
+| `pro` (platform id `<appId>:pro`) | Maze Foundry Pro | $6.99 (`6990`) | Tile builder, custom board shapes (heart / hexagon / star / shield / uploaded SVG), text engraving on a side wall |
+| `commercial_eeee` | Commercial License | $19.99 (`19990`) | Reserved MakerLab key — the right to sell prints. Sold and enforced by the host; licence text is the `permissionScope` HTML in `makerlab/config.json` |
 
-`commercial_eeee` is MakerLab's reserved commercial-license key, so the host shows the purchase as "Commercial Use" and enforces the license itself. There is no separate `pro` key any more.
+MakerLab review rule (v1.1.0 was rejected for breaking it): the Pro gate must call `requestAccess('pro')` / `isUnlocked('pro')`. `commercial_eeee` is for the commercial license only and "does not grant … any other feature", so the app never reads it and owning it does **not** unlock Pro.
 
 How the app uses it:
 
 - The Labyrinth (square / circle) and the optional printed ball stay free. Designing and previewing Pro features is free too.
-- `ensureAccess()` (`src/makerlab.js` → `sdk.requestAccess('commercial_eeee')`) runs before every **Generate** of a Pro design and again before **Export** of a Pro mesh. A cancelled payment is silent; nothing is ever unlocked in a `catch`.
-- PRO badges and the "Get Pro" button are display only: they read `sdk.isUnlocked('commercial_eeee')` after `init()` and on `onPaymentChange`. The app keeps no paid flag of its own.
+- `ensureAccess()` (`src/makerlab.js` → `sdk.requestAccess('pro')`) runs before every **Generate** of a Pro design and again before **Export** of a Pro mesh. A cancelled payment is silent; nothing is ever unlocked in a `catch`.
+- PRO badges and the "Get Pro" button are display only: they read `sdk.isUnlocked('pro')` after `init()` and on `onPaymentChange`. The app keeps no paid flag of its own.
 - The standalone site (outside MakerLab) has no paid tier; badges are hidden there.
 - Ball: MakerLab 3MF exports send it as a second OBJ plate (`buffer: [board, ball]`, supports on for that plate); STL exports send it as a second artifact. The standalone site puts it in the same file, beside the board.
 - `discountConfig` in `makerlab/config.json` is an expired, same-price placeholder: the local host simulator crashes without one. Leave discounts out in the real console unless you want one.
 - The local simulator grants `requestAccess` straight away (no real payment); reload the host page to get back to the unpaid state.
+
+## Export limits and the commercial license (what the app does *not* do)
+
+Read from the MakerLab docs ("Commercial License and Export Quota", "Paid Features"):
+
+- **Export quota is not app code.** The free-export limit is set on the MakerLab
+  platform and enforced by the host on every `sdk.export()`. The app must not
+  count or block exports itself; when the quota is used up the host shows its
+  own dialog and the export ends with `EXPORT_USER_CANCELLED`, which the app
+  treats as a silent stop (`exportArtifacts` in `src/makerlab.js`).
+- **Only the commercial license lifts the quota.** Host rule: "User owns the
+  commercial license → allowed; quota does not apply". Buying `pro` does not
+  change the quota, and the app has no API to change that.
+- **The commercial license unlocks no feature.** `commercial_eeee` is reserved;
+  "owning `commercial_eeee` does not grant any other feature". Using it as the
+  Pro gate is what got V1.1.0 rejected, so every Pro check stays on `pro`.
+  A buyer who wants Pro features *and* unlimited/commercial exports buys both.
+
+## Engraving placement
+
+`engraveOpts.side` is `front | right | back | left | bottom`; `engraveOpts.pos`
+is `{x, y}` in −1…1 (0,0 = the side's middle).
+
+- **Sides work on every outline** (circle, heart, star…): `engraveWall` in
+  `src/engrave.js` unrolls the outer wall into a strip (distance along the
+  outline × height), cuts the letters there and folds the result back, one
+  facet per outline edge, so the name follows the curve. `pos.x` is a fraction
+  of half the perimeter from the side's anchor point; `pos.y` of half the height.
+- **Underside**: `pos` is a fraction of the board's half width / depth.
+- Letters are kept off very sharp points (star tips, the bottom of a heart) —
+  the board is thinner than two cuts there.
+- **Placing it**: in the 3D view, grab the name and drag it over the outer wall
+  or the underside, or click any spot there (`Viewer.initNameDrag`, with
+  `engravePick` / `engraveSpot` turning a point on the model into `side` + `pos`).
+  The side buttons jump to that side and swing the camera round to it.

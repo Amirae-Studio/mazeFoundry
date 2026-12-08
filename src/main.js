@@ -15,7 +15,7 @@ import { refreshIcons } from './icons.js';
 import { IN_MAKERLAB } from './env.js';
 import { initMakerLab, exportArtifacts, confirmAction, toast, ensureAccess, isUnlocked } from './makerlab.js';
 import { PRO_SHAPES, outlineFromSVG } from './shapes.js';
-import { engraveBase, cleanEngraveText, normalizeEngrave, ENGRAVE_DEFAULTS } from './engrave.js';
+import { engraveBase, engraveFrame, engraveSpot, engravePick, cleanEngraveText, normalizeEngrave, ENGRAVE_DEFAULTS } from './engrave.js';
 import engraveFont from 'three/examples/fonts/helvetiker_bold.typeface.json';
 
 const $ = (id) => document.getElementById(id);
@@ -285,7 +285,7 @@ const normalizeBall = (b) => ({
 });
 const ballName = () => BALL_COLORS.find(([, hex]) => hex === ball.color)?.[0] ?? 'Ball';
 const ballDiameter = () => (mode === 'lab' ? lab.marbleD : readParams().marbleD);
-let engraveOpts = { ...ENGRAVE_DEFAULTS }; // { size mm, depth mm, accent }
+let engraveOpts = normalizeEngrave(); // { size mm, depth mm, accent }
 let viewerIsPro = false;
 function proNeeds() {
   const needs = [];
@@ -300,9 +300,13 @@ async function proAllowed() {
 }
 // minSolid: thinnest floor above the underside; sideSolid: solid behind a side face
 function withEngraving(geometry, minSolid, sideSolid) {
+  engraveFrameData = null;
+  engraveLayout = null;
   if (!engraveText.trim()) return { geometry, note: '' };
   try {
-    const r = engraveBase(geometry, engraveText, engraveFont, { ...engraveOpts, minSolid, sideSolid });
+    engraveFrameData = engraveFrame(geometry);
+    const r = engraveBase(geometry, engraveText, engraveFont, { ...engraveOpts, minSolid, sideSolid, frame: engraveFrameData });
+    engraveLayout = r.layout ?? null;
     return { geometry: r.geometry, note: r.note ? ` · ${r.note}` : '' };
   } catch (err) {
     console.error('[engrave]', err);
@@ -327,7 +331,7 @@ generateBtn.addEventListener('click', async () => {
   const engraved = withEngraving(built.geometry, params.baseH - stats.g, Math.max(1.2, params.cellMM / 2 - stats.halfW));
   const geometry = engraved.geometry;
   const keepView = !$('viewerView').hidden; // re-cut in place: don't move the camera
-  viewer.show(geometry, marble);
+  viewer.show(geometry, marble, keepView);
   showView('viewer');
   const tris = geometry.index.count / 3;
   const handleNote = handles
@@ -1005,11 +1009,46 @@ $('ballSwatches').addEventListener('click', (e) => {
 // Engraving options: letter size, cut depth, and which colour the cut gets.
 // With the 3D view open, changes re-cut the mesh after a short pause.
 let engraveTimer = 0;
-function engraveChanged() {
+// Placing the name: drag it on the 3D model (or click a spot on a side or
+// underneath). The viewer does the pointer work; these say what a point on
+// the model means for the engraving and what to do when the name is dropped.
+let engraveLayout = null; // { kind, w, h } of the last cut
+let engraveFrameData = null; // the board's engravable faces (text-independent)
+const engraveTool = {
+  active: () => !!(engraveFrameData && engraveText.trim()),
+  // a point on the model → where the name would go, or null
+  hit(point, normal) {
+    const t = engravePick(engraveFrameData, point, normal);
+    return t ? { ...engraveSpot(engraveFrameData, { ...engraveOpts, ...t }), target: t } : null;
+  },
+  size() {
+    const h = engraveLayout?.h ?? engraveOpts.size;
+    return { w: engraveLayout?.w ?? h * 0.62 * engraveText.trim().length, h, text: engraveText.trim(), color: grooveFil.hex };
+  },
+  // is this spot on the name as it is cut now?
+  near(spot) {
+    const cur = engraveSpot(engraveFrameData, engraveOpts);
+    const cutBelow = engraveLayout?.kind === 'bottom';
+    if ((spot.side === 'bottom') !== (cur.side === 'bottom' || cutBelow)) return false;
+    const c = cutBelow && cur.side !== 'bottom' ? engraveSpot(engraveFrameData, { ...engraveOpts, side: 'bottom' }) : cur;
+    const d = spot.p.map((v, i) => v - c.p[i]);
+    const dot = (a) => d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+    const { w, h } = this.size();
+    return Math.abs(dot(c.right)) <= w / 2 + 4 && Math.abs(dot(c.up)) <= h / 2 + 4;
+  },
+  drop(spot) {
+    engraveOpts.side = spot.target.side;
+    engraveOpts.pos = spot.target.pos;
+    engraveChanged(0);
+  },
+};
+viewer.setNameTool(engraveTool);
+$('engraveCentre').addEventListener('click', () => { engraveOpts.pos = { x: 0, y: 0 }; engraveChanged(0); });
+function engraveChanged(wait = 350) {
   syncEngraveControls();
   save();
   clearTimeout(engraveTimer);
-  if (!$('viewerView').hidden) engraveTimer = setTimeout(() => generateBtn.click(), 350);
+  if (!$('viewerView').hidden) engraveTimer = setTimeout(() => generateBtn.click(), wait);
 }
 function syncEngraveControls() {
   for (const row of $('engraveOpts').querySelectorAll('[data-eng]')) {
@@ -1044,7 +1083,10 @@ $('engraveSideSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
   if (!b) return;
   engraveOpts.side = b.dataset.v;
-  engraveChanged();
+  engraveOpts.pos = { x: 0, y: 0 };
+  engraveChanged(0);
+  // turn the model so the chosen face is in view
+  if (engraveFrameData && !$('viewerView').hidden) viewer.lookAt(engraveSpot(engraveFrameData, engraveOpts));
 });
 $('engraveColorSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
@@ -1091,7 +1133,7 @@ function generateLab() {
   const engraved = withEngraving(built.geometry, lab.floorT - labModel.spec.pocketD, labModel.spec.rimT);
   const geometry = engraved.geometry;
   const keepView = !$('viewerView').hidden; // re-cut in place: don't move the camera
-  viewer.show(geometry, marble);
+  viewer.show(geometry, marble, keepView);
   showView('viewer');
   const tris = geometry.index.count / 3;
   $('viewerInfo').textContent =
