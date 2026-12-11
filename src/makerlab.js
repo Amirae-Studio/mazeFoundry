@@ -125,6 +125,10 @@ export async function ensureAccess(functionKey = PRO_KEY) {
     // (it resolves without a payment window when the license is owned)
     let key = functionKey;
     try { if (includesPro(functionKey) && !sdk.isUnlocked(functionKey) && sdk.isUnlocked(COMMERCIAL_KEY)) key = COMMERCIAL_KEY; } catch { /* fall back to Pro */ }
+    if (import.meta.env.DEV) {
+      key = await devPaymentDialog(functionKey, key);
+      if (!key) return false;
+    }
     await sdk.requestAccess(key);
     return true;
   } catch (err) {
@@ -137,5 +141,49 @@ export async function ensureAccess(functionKey = PRO_KEY) {
     console.warn('[MakerLab] requestAccess failed', err);
     await toast(message, code === ERROR_CODE.ACCESS_DENIED ? 'info' : 'error');
     return false;
+  }
+}
+
+// ── local testing only ──
+// `npm run dev:makerlab` shows a host dialog before every payment check, saying
+// what the user owns and which key is about to be checked — and, when they own
+// neither, lets you pick which payment to test (Pro or the commercial license).
+// import.meta.env.DEV is false in `npm run build`, so none of this ships.
+function priceOf(functionKey) {
+  const f = sdk.context?.payment?.functions?.find((x) => x.functionKey === functionKey);
+  const p = f?.discountPriceDisplay?.origin ?? f?.originPriceDisplay?.origin;
+  return p ? `${p.currencySign ?? '$'}${(p.amount / 1000).toFixed(2)}` : '';
+}
+async function devPaymentDialog(functionKey, key) {
+  if (!can('dialog')) return key;
+  const owns = (k) => { try { return sdk.isUnlocked(k); } catch { return false; } };
+  const ownPro = owns(PRO_KEY), ownCom = owns(COMMERCIAL_KEY);
+  const yn = (b) => (b ? 'yes' : 'no');
+  const owned = `You own — Pro: ${yn(ownPro)} · Commercial License: ${yn(ownCom)}.`;
+  try {
+    if (includesPro(functionKey) && !ownPro && !ownCom) {
+      const r = await sdk.dialog({
+        title: 'Test payment (local only)',
+        content: `${owned}\nThis is a Pro feature. Which payment do you want to test? Either one unlocks Pro here.`,
+        variant: 'confirm',
+        confirmText: `Pro ${priceOf(PRO_KEY)}`.trim(),
+        cancelText: `Commercial ${priceOf(COMMERCIAL_KEY)}`.trim(),
+      });
+      return r.reason === 'confirm' ? PRO_KEY : r.reason === 'cancel' ? COMMERCIAL_KEY : null;
+    }
+    const why = key === COMMERCIAL_KEY ? 'Commercial License (commercial_eeee) — you own it, so no payment window'
+      : owns(key) ? `${key} — you own it, so no payment window`
+      : `${key} — payment window opens (${priceOf(key)})`;
+    const r = await sdk.dialog({
+      title: 'Test payment (local only)',
+      content: `${owned}\nChecking: ${why}.`,
+      variant: 'confirm',
+      confirmText: 'Continue',
+      cancelText: 'Stop',
+    });
+    return r.reason === 'confirm' ? key : null;
+  } catch (err) {
+    console.warn('[MakerLab] dev dialog failed', err);
+    return key;
   }
 }

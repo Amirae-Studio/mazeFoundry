@@ -29,8 +29,8 @@
   },
   "membershipType": "partial_buyout",
   "membership": {
-    "status": "partial_buyout",
-    "functionKeys": ["maze-foundry:commercial_eeee"]
+    "status": "unpurchased",
+    "functionKeys": []
   },
   "priceInfo": {
     "functions": [
