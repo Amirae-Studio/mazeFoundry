@@ -296,7 +296,7 @@ function proNeeds() {
 }
 async function proAllowed() {
   if (!IN_MAKERLAB || !proNeeds().length) return true;
-  return ensureAccess();
+  return ensureAccess(undefined, { reason: proNeeds().join(', ') });
 }
 // minSolid: thinnest floor above the underside; sideSolid: solid behind a side face
 function withEngraving(geometry, minSolid, sideSolid) {

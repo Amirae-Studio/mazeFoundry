@@ -1343,3 +1343,76 @@ body.pro-unlocked .btn-pro:hover { filter: none; }
 .engrave-pad-head .opt-label { margin: 0; }
 .engrave-centre { border: 0; background: none; padding: 2px 4px; font: inherit; font-size: 12px; color: var(--ink-soft); cursor: pointer; border-radius: 6px; }
 .engrave-centre:hover { color: var(--ink); background: rgba(127, 127, 127, 0.12); }
+
+/* ── Pro paywall dialog ── */
+.pro-dialog-back {
+  position: fixed; inset: 0; z-index: 1000;
+  display: grid; place-items: center; padding: 20px;
+  background: rgba(24, 36, 30, 0.42); backdrop-filter: blur(3px);
+  opacity: 0; transition: opacity 0.16s ease;
+}
+.pro-dialog-back.is-in { opacity: 1; }
+.pro-dialog {
+  position: relative; width: min(400px, 100%); max-height: calc(100vh - 40px); overflow: auto;
+  padding: 26px 24px 18px; border-radius: 18px;
+  background: var(--card); border: 1px solid var(--card-edge);
+  box-shadow: 0 24px 60px rgba(31, 58, 46, 0.28);
+  transform: translateY(8px) scale(0.98); transition: transform 0.16s ease;
+  font-family: var(--font-body); color: var(--ink);
+}
+.pro-dialog-back.is-in .pro-dialog { transform: none; }
+.pro-dialog-x {
+  position: absolute; top: 12px; right: 12px; width: 32px; height: 32px;
+  display: grid; place-items: center; border: 0; border-radius: 10px;
+  background: none; color: var(--ink-soft); cursor: pointer;
+}
+.pro-dialog-x:hover { background: rgba(31, 58, 46, 0.07); color: var(--ink); }
+.pro-dialog-x svg { width: 18px; height: 18px; }
+.pro-dialog-head { text-align: center; }
+.pro-dialog-pill {
+  display: inline-block; padding: 4px 10px; border-radius: 999px;
+  background: linear-gradient(180deg, #fff3c4, #f9dc8a); color: #7a4b12;
+  font: 800 11px/1 var(--font-display); letter-spacing: 0.12em;
+}
+.pro-dialog h2 { margin: 10px 0 4px; font: 700 23px/1.15 var(--font-display); }
+.pro-dialog-why { margin: 0; color: var(--ink-soft); font-size: 13.5px; }
+.pro-dialog-list { list-style: none; margin: 18px 0 18px; padding: 0; display: grid; gap: 11px; }
+.pro-dialog-list li { display: flex; gap: 11px; align-items: flex-start; }
+.pro-dialog-list b { display: block; font-size: 14.5px; }
+.pro-dialog-list small { display: block; color: var(--ink-soft); font-size: 12.5px; margin-top: 1px; }
+.pro-dialog-tick {
+  flex: none; width: 22px; height: 22px; border-radius: 50%; margin-top: 1px;
+  display: grid; place-items: center; background: var(--mint-tint); color: var(--mint-deep);
+}
+.pro-dialog-tick svg { width: 13px; height: 13px; }
+.pro-dialog-buy {
+  width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 13px 16px; border: 0; border-radius: 12px; cursor: pointer;
+  background: linear-gradient(180deg, #fff1bd, #f7d77d); color: #6b3f0c;
+  font: 700 16px/1 var(--font-display);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 4px 14px rgba(196, 140, 30, 0.28);
+}
+.pro-dialog-buy:hover { filter: brightness(1.03); }
+.pro-dialog-buy:focus-visible, .pro-dialog-alt:focus-visible, .pro-dialog-later:focus-visible { outline: 2px solid var(--mint-deep); outline-offset: 2px; }
+.pro-dialog-price { padding: 4px 8px; border-radius: 8px; background: rgba(107, 63, 12, 0.1); font-size: 14px; }
+.pro-dialog-once { margin: 8px 0 14px; text-align: center; color: var(--ink-soft); font-size: 12px; }
+.pro-dialog-alt {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 14px; border: 1px solid var(--card-edge); border-radius: 12px;
+  background: #fff; color: var(--ink); cursor: pointer; text-align: left;
+  font-family: var(--font-body);
+}
+.pro-dialog-alt:hover { border-color: var(--mint); }
+.pro-dialog-alt b { display: block; font-size: 13.5px; }
+.pro-dialog-alt small { display: block; color: var(--ink-soft); font-size: 12px; margin-top: 2px; }
+.pro-dialog-alt-price { flex: none; font: 700 14px/1 var(--font-display); }
+.pro-dialog-later {
+  display: block; margin: 10px auto 0; padding: 6px 10px; border: 0; border-radius: 8px;
+  background: none; color: var(--ink-soft); font: 500 13px/1 var(--font-body); cursor: pointer;
+}
+.pro-dialog-later:hover { color: var(--ink); background: rgba(31, 58, 46, 0.06); }
+.pro-dialog-dev {
+  margin: 12px 0 0; padding: 7px 10px; border-radius: 8px; text-align: center;
+  background: repeating-linear-gradient(135deg, #f4efe2 0 8px, #efe8d6 8px 16px);
+  color: var(--ink-soft); font: 11.5px/1.4 var(--font-mono);
+}
