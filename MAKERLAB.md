@@ -93,10 +93,14 @@ Read from the MakerLab docs ("Commercial License and Export Quota", "Paid Featur
 - **Only the commercial license lifts the quota.** Host rule: "User owns the
   commercial license → allowed; quota does not apply". Buying `pro` does not
   change the quota, and the app has no API to change that.
-- **The commercial license unlocks no feature.** `commercial_eeee` is reserved;
-  "owning `commercial_eeee` does not grant any other feature". Using it as the
-  Pro gate is what got V1.1.0 rejected, so every Pro check stays on `pro`.
-  A buyer who wants Pro features *and* unlimited/commercial exports buys both.
+- **The commercial license also unlocks Pro here — owner's decision, against
+  the docs.** The docs say "owning `commercial_eeee` does not grant any other
+  feature", and V1.1.0 was rejected for commercial unlocking Pro. The app now
+  checks `pro` first; if the user owns `commercial_eeee` instead, it shows Pro
+  as unlocked and calls `requestAccess("commercial_eeee")` (host-verified, no
+  payment window) before running a Pro feature. Users who own neither are
+  offered Pro ($6.99). Expect review to question this; to turn it off set
+  `COMMERCIAL_INCLUDES_PRO = false` in `src/makerlab.js`.
 
 ## Engraving placement
 

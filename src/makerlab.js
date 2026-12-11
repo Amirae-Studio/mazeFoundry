@@ -10,10 +10,16 @@ let readyPromise = null;
 
 // The paid function point for the Pro features (Tile builder, shaped boards,
 // engraving). MakerLab registers it as `<appId>:pro`; the SDK takes the short
-// suffix. The commercial license is the separate reserved key
-// `commercial_eeee`: the host sells and enforces it, it unlocks no feature,
-// and the app must never use it as a feature gate (MakerLab review rule).
+// suffix. The commercial license is the reserved key `commercial_eeee`.
+//
+// Owner's decision: a commercial-license holder also gets Pro. NOTE: the
+// MakerLab docs say owning `commercial_eeee` "does not grant any other
+// feature", and V1.1.0 was rejected over commercial unlocking Pro — this may
+// be flagged again in review. To undo it, set COMMERCIAL_INCLUDES_PRO = false.
 export const PRO_KEY = 'pro';
+export const COMMERCIAL_KEY = 'commercial_eeee';
+const COMMERCIAL_INCLUDES_PRO = true;
+const includesPro = (functionKey) => COMMERCIAL_INCLUDES_PRO && functionKey === PRO_KEY;
 
 export function initMakerLab({ onStateChange, onPaymentChange } = {}) {
   if (!IN_MAKERLAB) return Promise.resolve(null);
@@ -99,7 +105,10 @@ export async function exportArtifacts(artifacts, extra = {}) {
 // real check is ensureAccess(), which the host verifies.
 export function isUnlocked(functionKey = PRO_KEY) {
   if (!IN_MAKERLAB) return true; // the standalone site has no paid features
-  try { return isReady() && sdk.isUnlocked(functionKey); } catch { return false; }
+  try {
+    if (!isReady()) return false;
+    return sdk.isUnlocked(functionKey) || (includesPro(functionKey) && sdk.isUnlocked(COMMERCIAL_KEY));
+  } catch { return false; }
 }
 
 // Ask the host for access before running a paid feature. Resolves true only
@@ -112,7 +121,11 @@ export async function ensureAccess(functionKey = PRO_KEY) {
     return false;
   }
   try {
-    await sdk.requestAccess(functionKey);
+    // a commercial-license holder: let the host verify that license instead
+    // (it resolves without a payment window when the license is owned)
+    let key = functionKey;
+    try { if (includesPro(functionKey) && !sdk.isUnlocked(functionKey) && sdk.isUnlocked(COMMERCIAL_KEY)) key = COMMERCIAL_KEY; } catch { /* fall back to Pro */ }
+    await sdk.requestAccess(key);
     return true;
   } catch (err) {
     const code = err instanceof BridgeError ? err.code : null;
